@@ -1,0 +1,1991 @@
+// 2027 Plan — Interactive Application Entry Point
+import {
+  BASE_WEEKLY_RHYTHM,
+  CATEGORIES,
+  CHARACTER_TRAITS,
+  LEAGUE_LINKS,
+  PLAN_MILESTONES,
+  PLAYBOOK_SECTIONS,
+  QUARTERS,
+} from './data.js';
+import {
+  buildIcsFile,
+  createInitialState,
+  getDayLog,
+  getMonthlyLog,
+  getReview,
+  loadState,
+  saveState,
+  triggerDownload,
+} from './storage.js';
+import {
+  FULL_WEEKDAY_NAMES,
+  MONTH_NAMES,
+  SHORT_MONTH_NAMES,
+  WEEKDAY_NAMES_MON,
+  WEEKDAY_NAMES_SUN,
+  buildMonthGrid,
+  computeWeekStats,
+  computeYearTelemetry,
+  formatFullDate,
+  formatShortDate,
+  getAllPlanWeeks,
+  getDayCompletionScore,
+  getEventsForDate,
+  getQuarterForDate,
+  getRhythmForDate,
+  getTodayPlainDate,
+} from './calendar.js';
+
+// App runtime state
+let state = null;
+let allWeeks = [];
+const ui = {
+  view: 'month', // 'month' | 'year' | 'week' | 'goals'
+  year: 2027,
+  month: 1, // 1..12 (or 2026-12 for Prep)
+  weekIndex: 1, // 0 = Prep Week (Dec 21-27, 2026), 1..52 = 2027 weeks
+  activeCategory: 'all', // 'all' | 'deadlines' | category id
+  openDayIso: null,
+};
+
+// HTML escaping helper for safe dynamic rendering
+function esc(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function catColor(catId) {
+  return `var(${(CATEGORIES[catId] && CATEGORIES[catId].colorVar) || '--accent'})`;
+}
+
+function showToast(message) {
+  const region = document.getElementById('toast-region');
+  if (!region) return;
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.textContent = message;
+  region.appendChild(el);
+  setTimeout(() => el.remove(), 2800);
+}
+
+// Persist state & re-render telemetry + current view
+function commit(options = { renderView: true }) {
+  saveState(state);
+  renderTelemetry();
+  if (options.renderView) {
+    render();
+  }
+}
+
+// ==========================================================================
+// Color Scheme Management (Modern Web Guidance: dark-mode-toggle)
+// ==========================================================================
+
+function getStoredColorScheme() {
+  try {
+    const val = localStorage.getItem('color-scheme');
+    return val === 'light' || val === 'dark' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function applyColorScheme(pref) {
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (pref === 'light' || pref === 'dark') {
+    try {
+      localStorage.setItem('color-scheme', pref);
+    } catch {}
+    if (meta) meta.content = pref;
+  } else {
+    try {
+      localStorage.removeItem('color-scheme');
+    } catch {}
+    if (meta) meta.content = 'light dark';
+  }
+}
+
+function getSystemColorSchemeLabel() {
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+// ==========================================================================
+// Dialog Light-Dismiss Fallback (Modern Web Guidance: dialog)
+// ==========================================================================
+
+function installDialogFallbacks() {
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    const outside = (e, dialog) => {
+      const r = dialog.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    for (const dialog of document.querySelectorAll('dialog[closedby="any"]')) {
+      let pressedOutside = false;
+      dialog.addEventListener('pointerdown', (e) => {
+        pressedOutside = outside(e, dialog);
+      });
+      dialog.addEventListener('pointerup', (e) => {
+        if (pressedOutside && outside(e, dialog)) dialog.close();
+      });
+    }
+  }
+
+  // Always reset returnValue on close to avoid stale values
+  for (const dialog of document.querySelectorAll('dialog')) {
+    dialog.addEventListener('close', () => {
+      dialog.returnValue = '';
+    });
+  }
+}
+
+// ==========================================================================
+// Header Telemetry & Filter Controls
+// ==========================================================================
+
+function renderTelemetry() {
+  const el = document.getElementById('telemetry-bar');
+  if (!el) return;
+  const t = computeYearTelemetry(state);
+
+  el.innerHTML = `
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-fitness)"></span>
+      <span>2027 Miles:</span> <strong>${t.totalMiles}</strong>
+    </span>
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-fitness)"></span>
+      <span>Gym:</span> <strong>${t.totalGym}</strong>
+    </span>
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-fitness)"></span>
+      <span>6:30 Wake-ups:</span> <strong>${t.totalWake}</strong>
+    </span>
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-character)"></span>
+      <span>Character Avg:</span> <strong>${t.avgCharacter}/5</strong>
+    </span>
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-job)"></span>
+      <span>Apps / Convos:</span> <strong>${t.totalApps} / ${t.totalConvos}</strong>
+    </span>
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-sidebiz)"></span>
+      <span>Peak Side Profit:</span> <strong>$${t.peakSideProfit.toLocaleString()}/mo</strong>
+    </span>
+    <span class="telemetry-stat">
+      <span class="telemetry-dot" style="--dot-color: var(--cat-trust)"></span>
+      <span>Milestones:</span> <strong>${t.milestonesDone}/${t.milestonesTotal}</strong>
+    </span>
+  `;
+}
+
+function renderControlStrip() {
+  const strip = document.getElementById('control-strip');
+  const subnav = document.getElementById('view-subnav');
+  const filters = document.getElementById('category-filters');
+
+  if (ui.view === 'week' || ui.view === 'goals') {
+    strip.hidden = true;
+    return;
+  }
+  strip.hidden = false;
+
+  if (ui.view === 'month') {
+    const sampleIso = `${ui.year}-${String(ui.month).padStart(2, '0')}-15`;
+    const q = getQuarterForDate(sampleIso);
+    const isPrep = ui.year === 2026 && ui.month === 12;
+
+    const monthsList = [
+      { year: 2026, month: 12, label: "Prep '26" },
+      ...SHORT_MONTH_NAMES.map((name, idx) => ({ year: 2027, month: idx + 1, label: name })),
+    ];
+
+    subnav.innerHTML = `
+      <div class="month-switcher">
+        <button type="button" class="btn btn-icon" id="btn-prev-month" aria-label="Previous month" ${isPrep ? 'disabled' : ''}>
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>
+        </button>
+        <h2 class="month-heading">${MONTH_NAMES[ui.month - 1]} ${ui.year}</h2>
+        <button type="button" class="btn btn-icon" id="btn-next-month" aria-label="Next month" ${ui.year === 2027 && ui.month === 12 ? 'disabled' : ''}>
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7.5 4.5L13 10l-5.5 5.5"/></svg>
+        </button>
+        <span class="quarter-pill" style="--q-color: ${catColor(q.accent)}">
+          <strong>${esc(q.name)}:</strong> ${esc(q.push)}
+        </span>
+      </div>
+      <div class="month-strip" role="group" aria-label="Jump to month">
+        ${monthsList
+          .map(
+            (m) => `
+          <button
+            type="button"
+            class="month-chip ${m.year === ui.year && m.month === ui.month ? 'is-active' : ''}"
+            data-jump-year="${m.year}"
+            data-jump-month="${m.month}"
+          >${m.label}</button>`
+          )
+          .join('')}
+      </div>
+    `;
+  } else if (ui.view === 'year') {
+    subnav.innerHTML = `
+      <div class="month-switcher">
+        <h2 class="month-heading">2027 Full Year (All 365 Days + Prep)</h2>
+        <span class="quarter-pill" style="--q-color: var(--accent)">
+          Click any month to zoom in, or click any day to check in
+        </span>
+      </div>
+    `;
+  }
+
+  // Category filter pills
+  const pillDefs = [
+    { id: 'all', label: 'All Goals', color: 'var(--accent)' },
+    { id: 'deadlines', label: 'Deadlines Only', color: 'var(--cat-relationships)' },
+    ...Object.values(CATEGORIES).map((c) => ({
+      id: c.id,
+      label: c.label,
+      color: `var(${c.colorVar})`,
+    })),
+  ];
+
+  filters.innerHTML = pillDefs
+    .map(
+      (p) => `
+      <button
+        type="button"
+        class="filter-pill ${ui.activeCategory === p.id ? 'is-active' : ''}"
+        style="--pill-color: ${p.color}"
+        data-filter-cat="${p.id}"
+        aria-pressed="${ui.activeCategory === p.id}"
+      >
+        <span class="cat-swatch" aria-hidden="true"></span>
+        <span>${esc(p.label)}</span>
+      </button>`
+    )
+    .join('');
+}
+
+// ==========================================================================
+// View 1: Month Calendar View
+// ==========================================================================
+
+function renderMonthView() {
+  const todayIso = getTodayPlainDate().toString();
+  const cells = buildMonthGrid(ui.year, ui.month, state.settings.weekStartsOn);
+  const weekdayLabels = state.settings.weekStartsOn === 1 ? WEEKDAY_NAMES_MON : WEEKDAY_NAMES_SUN;
+  const weekdayIsoOrder = state.settings.weekStartsOn === 1 ? [1, 2, 3, 4, 5, 6, 7] : [7, 1, 2, 3, 4, 5, 6];
+
+  const getWeekdayHint = (isoDow) => {
+    let text = BASE_WEEKLY_RHYTHM[isoDow].summary;
+    if (isoDow === state.settings.leagueDayOfWeek && isoDow !== 7) {
+      text += ', league';
+    }
+    if (isoDow === 7 && state.settings.leagueDayOfWeek !== 7) {
+      text = 'Rest, 30-min review';
+    }
+    return text;
+  };
+
+  const monthPrefix = `${ui.year}-${String(ui.month).padStart(2, '0')}`;
+  const allMonthEvents = [];
+
+  const gridHtml = cells
+    .map((cell) => {
+      const iso = cell.iso;
+      const isToday = iso === todayIso;
+      const isSunday = cell.plainDate.dayOfWeek === 7;
+      const events = getEventsForDate(iso, state);
+      const rhythm = getRhythmForDate(iso, state.settings);
+      const dayLog = getDayLog(state, iso);
+
+      if (cell.inMonth) {
+        for (const ev of events) allMonthEvents.push(ev);
+      }
+
+      // Filter events & rhythm based on activeCategory
+      const visibleEvents = events.filter((ev) => {
+        if (ui.activeCategory === 'all') return true;
+        if (ui.activeCategory === 'deadlines') return true;
+        return ev.category === ui.activeCategory;
+      });
+
+      const visibleRhythm =
+        ui.activeCategory === 'deadlines'
+          ? []
+          : rhythm.filter((r) => {
+              if (r.type === 'wake') return false; // shown as status pip to keep cells crisp
+              if (ui.activeCategory === 'all') return true;
+              return r.category === ui.activeCategory;
+            });
+
+      const hasCritical = visibleEvents.some((e) => e.critical);
+      const classes = [
+        'day-cell',
+        cell.inMonth ? '' : 'is-outside',
+        isToday ? 'is-today' : '',
+        isSunday ? 'is-sunday' : '',
+        hasCritical ? 'has-critical' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      // Status pips for logged habits
+      const pips = [];
+      if (dayLog.wake630) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-fitness)" title="6:30 AM wake-up"></span>`);
+      if (dayLog.gym) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-job)" title="Gym completed"></span>`);
+      if (Number(dayLog.miles) > 0) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-leagues)" title="Ran ${dayLog.miles} mi"></span>`);
+      if (dayLog.note && dayLog.note.trim()) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-character)" title="Has note"></span>`);
+
+      const eventChipsHtml = visibleEvents
+        .slice(0, 3)
+        .map((ev) => {
+          const isDone = Boolean(state.completedMilestones[ev.id]);
+          const prefix = ev.critical ? '★ ' : '';
+          return `<span class="chip is-milestone ${isDone ? 'is-done' : ''}" style="--chip-color: ${catColor(ev.category)}" title="${esc(ev.title)}">${prefix}${esc(ev.title)}</span>`;
+        })
+        .join('');
+
+      const moreCount = visibleEvents.length > 3 ? `<span class="rhythm-tag">+${visibleEvents.length - 3} more</span>` : '';
+
+      const rhythmTagsHtml = visibleRhythm
+        .map((r) => `<span class="rhythm-tag" style="--chip-color: ${catColor(r.category)}">${esc(r.short)}</span>`)
+        .join('');
+
+      return `
+        <button type="button" class="${classes}" data-open-day="${iso}" aria-label="${esc(formatFullDate(iso))}">
+          <span class="day-top">
+            <span class="day-num">${cell.plainDate.day}</span>
+            <span class="day-status-dots">${pips.join('')}</span>
+          </span>
+          <span class="day-chips">
+            ${eventChipsHtml}
+            ${moreCount}
+          </span>
+          ${rhythmTagsHtml ? `<span class="chip-rhythm-row">${rhythmTagsHtml}</span>` : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  // Sort sidebar month events chronologically
+  allMonthEvents.sort((a, b) => a.date.localeCompare(b.date));
+  const mLog = getMonthlyLog(state, monthPrefix);
+
+  const sidebarMilestonesHtml =
+    allMonthEvents.length === 0
+      ? `<p class="goal-summary">No fixed deadlines in ${MONTH_NAMES[ui.month - 1]} ${ui.year} — stay locked on your weekly rhythm and monthly social/side-business targets.</p>`
+      : `<ul class="milestone-list">
+          ${allMonthEvents
+            .map((ev) => {
+              const checked = Boolean(state.completedMilestones[ev.id]);
+              return `
+                <li class="milestone-row" style="--item-color: ${catColor(ev.category)}">
+                  <input
+                    type="checkbox"
+                    data-toggle-milestone="${esc(ev.id)}"
+                    ${checked ? 'checked' : ''}
+                    aria-label="Mark ${esc(ev.title)} complete"
+                  >
+                  <div class="milestone-content">
+                    <button type="button" class="milestone-date-link ${checked ? 'is-done' : ''}" data-open-day="${ev.date}">
+                      ${ev.critical ? '★ ' : ''}${esc(ev.title)}
+                    </button>
+                    <div class="milestone-meta mono">${formatShortDate(ev.date)} &middot; ${esc(CATEGORIES[ev.category]?.short || 'Goal')}</div>
+                  </div>
+                </li>`;
+            })
+            .join('')}
+        </ul>`;
+
+  const monthQuarter = getQuarterForDate(`${monthPrefix}-15`);
+
+  return `
+    <div class="month-layout">
+      <div class="calendar-card">
+        <div class="weekday-header" role="row">
+          ${weekdayLabels
+            .map(
+              (lbl, idx) => `
+            <div class="weekday-cell" role="columnheader">
+              ${lbl}
+              <span class="weekday-rhythm-hint">${esc(getWeekdayHint(weekdayIsoOrder[idx]))}</span>
+            </div>`
+            )
+            .join('')}
+        </div>
+        <div class="month-grid">
+          ${gridHtml}
+        </div>
+      </div>
+
+      <aside class="side-panel" aria-label="Month milestones and check-in">
+        <section class="panel-card">
+          <div class="panel-title">
+            <h3>${MONTH_NAMES[ui.month - 1]} Milestones</h3>
+            <span class="mini-month-badge">${allMonthEvents.filter((e) => state.completedMilestones[e.id]).length}/${allMonthEvents.length}</span>
+          </div>
+          ${sidebarMilestonesHtml}
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-title">
+            <h3>${SHORT_MONTH_NAMES[ui.month - 1]} Monthly Targets</h3>
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" data-month-gettogether="${monthPrefix}" ${mLog.getTogether ? 'checked' : ''}>
+            <span>1 Get-together with friends</span>
+          </label>
+          <div class="form-row">
+            <div class="field">
+              <label for="m-new-people">New people met (goal: 2)</label>
+              <input type="number" id="m-new-people" min="0" max="50" value="${mLog.newPeople || 0}" data-month-newpeople="${monthPrefix}">
+            </div>
+            <div class="field">
+              <label for="m-side-profit">Side profit ($)</label>
+              <input type="number" id="m-side-profit" min="0" step="50" value="${mLog.sideProfit || 0}" data-month-profit="${monthPrefix}">
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-card">
+          <div class="panel-title">
+            <h3>${esc(monthQuarter.name)} Push</h3>
+          </div>
+          <p class="quarter-push" style="--q-color: ${catColor(monthQuarter.accent)}">${esc(monthQuarter.push)}</p>
+          <p class="quarter-done"><strong>Done by end:</strong> ${esc(monthQuarter.doneBy)}</p>
+        </section>
+      </aside>
+    </div>
+  `;
+}
+
+// ==========================================================================
+// View 2: 365-Day Year Overview + Master Timeline
+// ==========================================================================
+
+function renderYearView() {
+  const todayIso = getTodayPlainDate().toString();
+  const allMilestones = [...PLAN_MILESTONES, ...(state.customEvents || [])].sort((a, b) =>
+    a.date.localeCompare(b.date)
+  );
+
+  // Quarter cards with live completion progress
+  const quartersHtml = QUARTERS.map((q) => {
+    const qMilestones = allMilestones.filter((m) => {
+      const pd = Temporal.PlainDate.from(m.date);
+      return pd.year === 2027 && q.months.includes(pd.month);
+    });
+    const doneCount = qMilestones.filter((m) => state.completedMilestones[m.id]).length;
+    const pct = qMilestones.length ? Math.round((doneCount / qMilestones.length) * 100) : 0;
+
+    return `
+      <article class="quarter-card" style="--q-color: ${catColor(q.accent)}">
+        <div class="quarter-card-header">
+          <h2>${esc(q.name)}</h2>
+          <span class="mini-month-badge">${doneCount}/${qMilestones.length}</span>
+        </div>
+        <p class="quarter-push">${esc(q.push)}</p>
+        <p class="quarter-done"><strong>Done by end:</strong> ${esc(q.doneBy)}</p>
+        <div class="progress-track" aria-label="${pct}% of ${q.id} milestones complete">
+          <div class="progress-fill" style="--pct: ${pct}%"></div>
+        </div>
+      </article>
+    `;
+  }).join('');
+
+  // All 12 months of 2027 + Dec 2026 Prep
+  const yearMonths = [
+    { year: 2026, month: 12, label: 'December 2026 (Before Jan 1)' },
+    ...MONTH_NAMES.map((name, i) => ({ year: 2027, month: i + 1, label: `${name} 2027` })),
+  ];
+
+  const dowInitials = state.settings.weekStartsOn === 1 ? ['M', 'T', 'W', 'T', 'F', 'S', 'S'] : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+
+  const monthsGridHtml = yearMonths
+    .map(({ year, month, label }) => {
+      const cells = buildMonthGrid(year, month, state.settings.weekStartsOn);
+      const monthEvents = [];
+
+      const daysHtml = cells
+        .map((cell) => {
+          if (!cell.inMonth) {
+            return `<span class="mini-day is-blank" aria-hidden="true"></span>`;
+          }
+          const iso = cell.iso;
+          const events = getEventsForDate(iso, state);
+          const matchingEvents = events.filter((e) => {
+            if (ui.activeCategory === 'all' || ui.activeCategory === 'deadlines') return true;
+            return e.category === ui.activeCategory;
+          });
+          for (const e of matchingEvents) monthEvents.push(e);
+
+          const score = getDayCompletionScore(iso, state);
+          const isToday = iso === todayIso;
+          const hasEvent = matchingEvents.length > 0;
+          const evColor = hasEvent ? catColor(matchingEvents[0].category) : '';
+          const isDimmed =
+            ui.activeCategory === 'deadlines'
+              ? !hasEvent
+              : ui.activeCategory !== 'all' && !hasEvent && !getRhythmForDate(iso, state.settings).some((r) => r.category === ui.activeCategory);
+
+          const classes = [
+            'mini-day',
+            score > 0 ? `score-${score}` : '',
+            isToday ? 'is-today' : '',
+            hasEvent ? 'has-event' : '',
+            isDimmed ? 'is-dimmed' : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+
+          const titleText = hasEvent
+            ? `${formatShortDate(iso)}: ${matchingEvents.map((e) => e.title).join('; ')}`
+            : formatFullDate(iso);
+
+          return `
+            <button
+              type="button"
+              class="${classes}"
+              style="${evColor ? `--ev-color: ${evColor}` : ''}"
+              data-open-day="${iso}"
+              title="${esc(titleText)}"
+            >${cell.plainDate.day}</button>
+          `;
+        })
+        .join('');
+
+      const highlightsHtml =
+        monthEvents.length > 0
+          ? `<div class="mini-month-highlights">
+              ${monthEvents
+                .slice(0, 3)
+                .map(
+                  (e) => `
+                <div class="mini-hl-item" style="--ev-color: ${catColor(e.category)}">
+                  <span class="mini-hl-date">${formatShortDate(e.date)}</span>
+                  <span>${esc(e.title)}</span>
+                </div>`
+                )
+                .join('')}
+              ${monthEvents.length > 3 ? `<div class="mini-hl-item">+${monthEvents.length - 3} more milestones</div>` : ''}
+            </div>`
+          : '';
+
+      return `
+        <article class="mini-month-card">
+          <div class="mini-month-header">
+            <button type="button" class="mini-month-title" data-open-month-year="${year}" data-open-month="${month}">
+              ${esc(label)}
+            </button>
+            <span class="mini-month-badge">${monthEvents.length} key</span>
+          </div>
+          <div class="mini-grid">
+            ${dowInitials.map((d) => `<span class="mini-dow">${d}</span>`).join('')}
+            ${daysHtml}
+          </div>
+          ${highlightsHtml}
+        </article>
+      `;
+    })
+    .join('');
+
+  // Filtered Master Timeline
+  const timelineEvents = allMilestones.filter((m) => {
+    if (ui.activeCategory === 'all' || ui.activeCategory === 'deadlines') return true;
+    return m.category === ui.activeCategory;
+  });
+
+  return `
+    <section aria-label="Quarterly order of attack">
+      <div class="quarters-grid">${quartersHtml}</div>
+    </section>
+
+    <section aria-label="All 12 months of 2027">
+      <div class="year-months-grid">${monthsGridHtml}</div>
+    </section>
+
+    <section class="panel-card" style="margin-block-start: 1.25rem;" aria-label="Master 2027 deadlines timeline">
+      <div class="panel-title">
+        <h2>Master 2027 Deadlines &amp; Checkpoints</h2>
+        <span class="mini-month-badge">${timelineEvents.filter((m) => state.completedMilestones[m.id]).length}/${timelineEvents.length} done</span>
+      </div>
+      <ul class="milestone-list">
+        ${timelineEvents
+          .map((ev) => {
+            const done = Boolean(state.completedMilestones[ev.id]);
+            return `
+              <li class="milestone-row" style="--item-color: ${catColor(ev.category)}">
+                <input type="checkbox" data-toggle-milestone="${esc(ev.id)}" ${done ? 'checked' : ''} aria-label="Complete ${esc(ev.title)}">
+                <div class="milestone-content">
+                  <button type="button" class="milestone-date-link ${done ? 'is-done' : ''}" data-open-day="${ev.date}">
+                    ${ev.critical ? '★ ' : ''}${esc(ev.title)}
+                  </button>
+                  <div class="milestone-meta">
+                    <span class="mono">${ev.date}</span> &middot; ${esc(ev.phase || 'Custom')} &middot; ${esc(ev.detail || '')}
+                  </div>
+                </div>
+              </li>`;
+          })
+          .join('')}
+      </ul>
+    </section>
+  `;
+}
+
+// ==========================================================================
+// View 3: Week Planner & Sunday Review Scorecard
+// ==========================================================================
+
+function renderWeekView() {
+  const week = allWeeks[ui.weekIndex] || allWeeks[1];
+  const prevWeek = ui.weekIndex > 0 ? allWeeks[ui.weekIndex - 1] : null;
+  const prevReview = prevWeek ? getReview(state, prevWeek.sundayIso) : null;
+  const carryoverTop3 = prevReview ? (prevReview.topThree || []).filter((x) => x && x.trim()) : [];
+
+  const stats = computeWeekStats(week, state);
+  const rev = getReview(state, week.sundayIso);
+  const todayIso = getTodayPlainDate().toString();
+  const s = state.settings;
+
+  const weekPd = Temporal.PlainDate.from(week.startIso);
+  const isJobSprint = weekPd.year === 2027 && weekPd.month >= 2 && weekPd.month <= 5;
+  const milesTarget = weekPd.year < 2027 || weekPd.month === 1 ? 7 : s.weeklyMilesTarget;
+
+  const weekOptions = allWeeks
+    .map(
+      (w) =>
+        `<option value="${w.index}" ${w.index === ui.weekIndex ? 'selected' : ''}>${w.label} (${formatShortDate(w.startIso)} – ${formatShortDate(w.endIso)})</option>`
+    )
+    .join('');
+
+  const carryoverHtml =
+    carryoverTop3.length > 0
+      ? `<div class="carryover-banner">
+          <h3>Top 3 Priorities for This Week (set in ${prevWeek.shortLabel} Sunday Review)</h3>
+          <ol class="carryover-list">
+            ${carryoverTop3.map((item) => `<li>${esc(item)}</li>`).join('')}
+          </ol>
+        </div>`
+      : '';
+
+  const daysHtml = week.days
+    .map((iso) => {
+      const pd = Temporal.PlainDate.from(iso);
+      const isToday = iso === todayIso;
+      const isSun = pd.dayOfWeek === 7;
+      const d = getDayLog(state, iso);
+      const events = getEventsForDate(iso, state);
+      const rhythm = getRhythmForDate(iso, state.settings).filter((r) => r.type !== 'wake');
+
+      return `
+        <article class="week-day-card ${isToday ? 'is-today' : ''} ${isSun ? 'is-sunday' : ''}">
+          <div class="week-day-head">
+            <button type="button" class="week-day-btn" data-open-day="${iso}">
+              ${FULL_WEEKDAY_NAMES[pd.dayOfWeek].slice(0, 3)} ${pd.month}/${pd.day}
+            </button>
+            ${Number(d.miles) > 0 ? `<span class="mini-month-badge mono">${d.miles} mi</span>` : ''}
+          </div>
+
+          <div class="quick-toggles">
+            <button type="button" class="quick-toggle ${d.wake630 ? 'is-on' : ''}" style="--t-color: var(--cat-fitness)" data-quick-toggle="${iso}" data-field="wake630">6:30</button>
+            <button type="button" class="quick-toggle ${d.gym ? 'is-on' : ''}" style="--t-color: var(--cat-job)" data-quick-toggle="${iso}" data-field="gym">Gym</button>
+            <button type="button" class="quick-toggle ${d.kindAct ? 'is-on' : ''}" style="--t-color: var(--cat-character)" data-quick-toggle="${iso}" data-field="kindAct">Kind Act</button>
+            ${isSun ? `<button type="button" class="quick-toggle ${d.rest ? 'is-on' : ''}" style="--t-color: var(--cat-life)" data-quick-toggle="${iso}" data-field="rest">Rest</button>` : ''}
+            ${pd.dayOfWeek === s.leagueDayOfWeek ? `<button type="button" class="quick-toggle ${d.league ? 'is-on' : ''}" style="--t-color: var(--cat-leagues)" data-quick-toggle="${iso}" data-field="league">League</button>` : ''}
+          </div>
+
+          <div class="day-chips">
+            ${events
+              .map(
+                (ev) =>
+                  `<span class="chip is-milestone" style="--chip-color: ${catColor(ev.category)}" title="${esc(ev.title)}">${ev.critical ? '★ ' : ''}${esc(ev.title)}</span>`
+              )
+              .join('')}
+            ${rhythm
+              .map(
+                (r) =>
+                  `<span class="chip" style="--chip-color: ${catColor(r.category)}" title="${esc(r.label)}">${esc(r.label)}</span>`
+              )
+              .join('')}
+          </div>
+          <button type="button" class="text-btn" style="margin-block-start: auto; font-size: 0.76rem; text-align: start;" data-open-day="${iso}">
+            Log miles, calls &amp; notes &rarr;
+          </button>
+        </article>
+      `;
+    })
+    .join('');
+
+  const traitsHtml = CHARACTER_TRAITS.map((trait) => {
+    const val = Number(rev.scores?.[trait.id]) || 0;
+    return `
+      <div class="trait-row">
+        <div class="trait-head">
+          <span class="trait-name">${esc(trait.name)}</span>
+          <div class="score-buttons" role="group" aria-label="${esc(trait.name)} score 1 to 5">
+            ${[1, 2, 3, 4, 5]
+              .map(
+                (n) => `
+              <button
+                type="button"
+                class="score-btn ${val === n ? 'is-selected' : ''}"
+                data-review-score="${week.sundayIso}"
+                data-trait="${trait.id}"
+                data-score="${n}"
+                aria-pressed="${val === n}"
+              >${n}</button>`
+              )
+              .join('')}
+          </div>
+        </div>
+        <p class="trait-cue">${esc(trait.cue)}</p>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="week-header-bar">
+      <div class="month-switcher">
+        <button type="button" class="btn btn-icon" id="btn-prev-week" aria-label="Previous week" ${ui.weekIndex <= 0 ? 'disabled' : ''}>
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>
+        </button>
+        <select id="week-selector" aria-label="Choose week of 2027" style="padding: 0.45rem 0.65rem; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--bg-surface); font-weight: 700;">
+          ${weekOptions}
+        </select>
+        <button type="button" class="btn btn-icon" id="btn-next-week" aria-label="Next week" ${ui.weekIndex >= allWeeks.length - 1 ? 'disabled' : ''}>
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7.5 4.5L13 10l-5.5 5.5"/></svg>
+        </button>
+      </div>
+      <div class="header-actions">
+        <span class="quarter-pill" style="--q-color: var(--cat-character)">
+          <strong>Sunday Review:</strong> ${formatFullDate(week.sundayIso)}
+        </span>
+      </div>
+    </div>
+
+    ${carryoverHtml}
+
+    <div class="week-kpis">
+      <div class="kpi-card">
+        <span class="kpi-label">Miles Run</span>
+        <span class="kpi-value" style="--kpi-color: ${stats.miles >= milesTarget ? 'var(--cat-fitness)' : 'var(--text-primary)'}">${stats.miles} / ${milesTarget}+</span>
+        <span class="kpi-sub">Goal: ${milesTarget}+ mi/week</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Gym Sessions</span>
+        <span class="kpi-value" style="--kpi-color: ${stats.gymDays >= s.weeklyGymFloor ? 'var(--cat-fitness)' : 'var(--text-primary)'}">${stats.gymDays} / ${s.weeklyGymFloor}–5</span>
+        <span class="kpi-sub">Floor: Mon / Wed / Fri</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">${esc(s.wakeTime)} Wake-ups</span>
+        <span class="kpi-value" style="--kpi-color: ${stats.wakeDays >= s.weeklyWakeTarget ? 'var(--cat-fitness)' : 'var(--text-primary)'}">${stats.wakeDays} / ${s.weeklyWakeTarget}</span>
+        <span class="kpi-sub">Bed by ${esc(s.bedTime)} (${stats.bedDays}/7)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Apps &amp; Convos</span>
+        <span class="kpi-value" style="--kpi-color: var(--cat-job)">${stats.apps} / ${stats.convos}</span>
+        <span class="kpi-sub">${isJobSprint ? 'Sprint target: 5 apps + 5 convos' : 'Career outreach log'}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">People &amp; Kindness</span>
+        <span class="kpi-value" style="--kpi-color: var(--cat-relationships)">${stats.calls} calls</span>
+        <span class="kpi-sub">${stats.dateOrFamily ? '✓ Date/Family' : '○ Date/Family'} &middot; ${stats.kindAct ? '✓ Kind Act' : '○ Kind Act'}</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Leagues &amp; Rest</span>
+        <span class="kpi-value" style="--kpi-color: var(--cat-leagues)">${stats.chess ? '♟' : '○'} ${stats.league ? '🏈' : '○'} ${stats.rest ? '🌙' : '○'}</span>
+        <span class="kpi-sub">Chess &middot; Football &middot; Rest Eve</span>
+      </div>
+    </div>
+
+    <div class="week-days-grid">${daysHtml}</div>
+
+    <section class="review-card" aria-label="30-minute Sunday review scorecard">
+      <div class="panel-title">
+        <div>
+          <h2>30-Minute Sunday Review — ${formatShortDate(week.sundayIso)}</h2>
+          <p class="goal-summary">Score the four character traits 1–5, capture numbers, and lock in your Top 3 priorities for next week.</p>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" data-review-done="${week.sundayIso}" ${rev.completed ? 'checked' : ''}>
+          <span>Review Completed</span>
+        </label>
+      </div>
+
+      <div class="review-grid">
+        <div class="form-stack">
+          <h3 style="font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">Becoming a Better Man (1–5)</h3>
+          ${traitsHtml}
+        </div>
+
+        <div class="form-stack">
+          <h3 style="font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary);">Numbers, Relationships &amp; Next Week</h3>
+          <div class="field">
+            <label for="rev-profit">Weekly Side Business Profit ($ net, daily sum: $${stats.sideProfit})</label>
+            <input type="number" id="rev-profit" step="10" placeholder="${stats.sideProfit}" value="${esc(rev.sideProfit)}" data-review-field="sideProfit" data-sunday="${week.sundayIso}">
+          </div>
+          <div class="field">
+            <label for="rev-who">Who did I call or see this week?</label>
+            <textarea id="rev-who" rows="2" placeholder="Names of people you called, planned date/family time, or new people met..." data-review-field="whoContacted" data-sunday="${week.sundayIso}">${esc(rev.whoContacted || '')}</textarea>
+          </div>
+          <div class="field">
+            <label>Top 3 Priorities for Next Week (Decisiveness Habit)</label>
+            <input type="text" placeholder="1. Most important priority..." value="${esc(rev.topThree?.[0] || '')}" data-review-top="0" data-sunday="${week.sundayIso}">
+            <input type="text" placeholder="2. Second priority..." value="${esc(rev.topThree?.[1] || '')}" data-review-top="1" data-sunday="${week.sundayIso}">
+            <input type="text" placeholder="3. Third priority..." value="${esc(rev.topThree?.[2] || '')}" data-review-top="2" data-sunday="${week.sundayIso}">
+          </div>
+          ${
+            week.isQuarterlyReview
+              ? `<div class="field" style="padding: 0.75rem; border-radius: var(--radius-md); background: color-mix(in srgb, var(--cat-character) 12%, var(--bg-elevated));">
+                  <label for="rev-q-feedback">★ Quarterly Character Check-In: Ask someone close what they’ve noticed</label>
+                  <textarea id="rev-q-feedback" rows="3" placeholder="What did they notice about your decisiveness, calmness, complaining, and kindness this quarter?" data-review-field="quarterlyFeedback" data-sunday="${week.sundayIso}">${esc(rev.quarterlyFeedback || '')}</textarea>
+                </div>`
+              : ''
+          }
+        </div>
+      </div>
+    </section>
+  `;
+}
+
+// ==========================================================================
+// View 4: Goals & Playbook Command Center
+// ==========================================================================
+
+function renderGoalsView() {
+  const tr = state.trackers;
+  const savingsPct = tr.savingsGoal > 0 ? Math.min(100, Math.round((tr.savingsCurrent / tr.savingsGoal) * 100)) : 0;
+
+  const renderChecklist = (section) => `
+    <ul class="checklist">
+      ${section.tasks
+        .map((task) => {
+          const checked = Boolean(state.completedPlaybook[task.id]);
+          return `
+            <li class="check-item ${checked ? 'is-done' : ''}">
+              <input type="checkbox" id="pb-${task.id}" data-toggle-playbook="${task.id}" ${checked ? 'checked' : ''}>
+              <label for="pb-${task.id}">${esc(task.text)}</label>
+              <button type="button" class="text-btn check-due" data-open-day="${task.due}" title="Open ${task.due} in calendar">${formatShortDate(task.due)}</button>
+            </li>`;
+        })
+        .join('')}
+    </ul>
+  `;
+
+  const secById = Object.fromEntries(PLAYBOOK_SECTIONS.map((s) => [s.id, s]));
+
+  // Monthly side profit inputs Jan–Dec 2027
+  const profitInputsHtml = SHORT_MONTH_NAMES.map((mName, idx) => {
+    const ym = `2027-${String(idx + 1).padStart(2, '0')}`;
+    const mLog = getMonthlyLog(state, ym);
+    return `
+      <div class="month-profit-cell">
+        <label for="gp-${ym}">${mName}</label>
+        <input type="number" id="gp-${ym}" min="0" step="50" value="${mLog.sideProfit || ''}" placeholder="$0" data-month-profit="${ym}">
+      </div>`;
+  }).join('');
+
+  // Lifts rows
+  const liftPeriods = [
+    { key: 'baseline', label: 'Jan 10' },
+    { key: 'q1', label: 'Q1 End' },
+    { key: 'q2', label: 'Q2 End' },
+    { key: 'q3', label: 'Q3 End' },
+    { key: 'q4', label: 'Q4 End' },
+  ];
+
+  const liftsRowsHtml = liftPeriods
+    .map((p) => {
+      const row = tr.lifts[p.key] || {};
+      return `
+        <tr>
+          <th scope="row">${p.label}</th>
+          <td><input type="text" value="${esc(row.squat || '')}" placeholder="lbs" data-lift-period="${p.key}" data-lift-name="squat" aria-label="${p.label} Squat"></td>
+          <td><input type="text" value="${esc(row.bench || '')}" placeholder="lbs" data-lift-period="${p.key}" data-lift-name="bench" aria-label="${p.label} Bench"></td>
+          <td><input type="text" value="${esc(row.deadlift || '')}" placeholder="lbs" data-lift-period="${p.key}" data-lift-name="deadlift" aria-label="${p.label} Deadlift"></td>
+          <td><input type="text" value="${esc(row.ohp || '')}" placeholder="lbs" data-lift-period="${p.key}" data-lift-name="ohp" aria-label="${p.label} Overhead Press"></td>
+        </tr>`;
+    })
+    .join('');
+
+  // Inner circle 15 people list
+  const peopleHtml =
+    state.innerCircle.length === 0
+      ? `<p class="goal-summary">Add the 15 people you don’t want to drift from. Adding a birthday (MM-DD) puts it straight onto your 2027 calendar &amp; .ics export.</p>`
+      : state.innerCircle
+          .map(
+            (p) => `
+          <div class="person-row">
+            <div>
+              <strong>${esc(p.name)}</strong>
+              ${p.relation ? `<span style="color: var(--text-secondary);"> &middot; ${esc(p.relation)}</span>` : ''}
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              ${p.birthday ? `<span class="mini-month-badge mono">🎂 ${esc(p.birthday)}</span>` : ''}
+              <button type="button" class="text-btn" style="color: var(--cat-relationships);" data-remove-person="${esc(p.id)}" aria-label="Remove ${esc(p.name)}">&times;</button>
+            </div>
+          </div>`
+          )
+          .join('');
+
+  return `
+    <div class="quarters-grid">
+      ${QUARTERS.map(
+        (q) => `
+        <article class="quarter-card" style="--q-color: ${catColor(q.accent)}">
+          <h2>${esc(q.name)}</h2>
+          <p class="quarter-push">${esc(q.push)}</p>
+          <p class="quarter-done"><strong>Done by end:</strong> ${esc(q.doneBy)}</p>
+        </article>`
+      ).join('')}
+    </div>
+
+    <div class="goals-grid">
+      <!-- Before Jan 1 -->
+      <article class="goal-card" style="--g-color: var(--cat-character)">
+        <div class="goal-card-head">
+          <h2>${esc(secById['before-jan1'].title)}</h2>
+          <span class="mini-month-badge">Dec 21–31</span>
+        </div>
+        <p class="goal-summary">${esc(secById['before-jan1'].summary)}</p>
+        ${renderChecklist(secById['before-jan1'])}
+      </article>
+
+      <!-- House Trust -->
+      <article class="goal-card" style="--g-color: var(--cat-trust)">
+        <div class="goal-card-head">
+          <h2>${esc(secById.trust.title)}</h2>
+          <span class="mini-month-badge">Due Mar 31</span>
+        </div>
+        <p class="goal-summary">${esc(secById.trust.summary)}</p>
+        ${renderChecklist(secById.trust)}
+      </article>
+
+      <!-- $200k Job -->
+      <article class="goal-card" style="--g-color: var(--cat-job)">
+        <div class="goal-card-head">
+          <h2>${esc(secById.job.title)}</h2>
+          <span class="mini-month-badge">Due Jun 30</span>
+        </div>
+        <p class="goal-summary">${esc(secById.job.summary)}</p>
+        <div class="form-row">
+          <div class="field">
+            <label for="tr-role">Target Role</label>
+            <input type="text" id="tr-role" placeholder="e.g. Staff Engineer / Director" value="${esc(tr.jobTargetRole)}" data-tracker-field="jobTargetRole">
+          </div>
+          <div class="field">
+            <label for="tr-industry">Industry &amp; Location</label>
+            <input type="text" id="tr-industry" placeholder="e.g. FinTech / Remote or PHX" value="${esc(tr.jobIndustry)}" data-tracker-field="jobIndustry">
+          </div>
+        </div>
+        <div class="field">
+          <label for="tr-companies">Target Companies Listed (Goal: 30 by Jan 31)</label>
+          <input type="number" id="tr-companies" min="0" max="200" value="${tr.jobCompaniesCount || 0}" data-tracker-num="jobCompaniesCount">
+        </div>
+        ${renderChecklist(secById.job)}
+      </article>
+
+      <!-- $5k/mo Side Business -->
+      <article class="goal-card" style="--g-color: var(--cat-sidebiz)">
+        <div class="goal-card-head">
+          <h2>${esc(secById.sidebiz.title)}</h2>
+          <span class="mini-month-badge">$2k Sep &rarr; $5k Dec</span>
+        </div>
+        <p class="goal-summary">${esc(secById.sidebiz.summary)}</p>
+        <div class="form-row">
+          <div class="field">
+            <label for="tr-biz-name">Chosen Business (pick 1 by Mar 31)</label>
+            <input type="text" id="tr-biz-name" placeholder="The one business you commit to" value="${esc(tr.sideChosenName)}" data-tracker-field="sideChosenName">
+          </div>
+          <div class="field">
+            <label for="tr-biz-limit">Startup Spend Limit ($)</label>
+            <input type="text" id="tr-biz-limit" placeholder="e.g. $500 max" value="${esc(tr.sideSpendLimit)}" data-tracker-field="sideSpendLimit">
+          </div>
+        </div>
+        <details class="plan-details">
+          <summary>3 Skill-Based Ideas &amp; Customer Discovery (${tr.sideCustomerConvos || 0}/10 convos)</summary>
+          <div class="form-stack">
+            <input type="text" placeholder="Idea #1" value="${esc(tr.sideIdeas?.[0] || '')}" data-side-idea="0">
+            <input type="text" placeholder="Idea #2" value="${esc(tr.sideIdeas?.[1] || '')}" data-side-idea="1">
+            <input type="text" placeholder="Idea #3" value="${esc(tr.sideIdeas?.[2] || '')}" data-side-idea="2">
+            <div class="field">
+              <label for="tr-cust-convos">Possible Customers Talked To (Goal: 10 by Feb 15)</label>
+              <input type="number" id="tr-cust-convos" min="0" max="100" value="${tr.sideCustomerConvos || 0}" data-tracker-num="sideCustomerConvos">
+            </div>
+          </div>
+        </details>
+        <details class="plan-details">
+          <summary>2027 Monthly Net Profit Tracker ($)</summary>
+          <div class="monthly-profit-grid">${profitInputsHtml}</div>
+        </details>
+        ${renderChecklist(secById.sidebiz)}
+      </article>
+
+      <!-- Fitness & Starting Lifts -->
+      <article class="goal-card" style="--g-color: var(--cat-fitness)">
+        <div class="goal-card-head">
+          <h2>${esc(secById.fitness.title)}</h2>
+          <span class="mini-month-badge">8+ mi/wk &middot; 3–5× gym</span>
+        </div>
+        <p class="goal-summary">${esc(secById.fitness.summary)}</p>
+        ${renderChecklist(secById.fitness)}
+        <div class="field">
+          <label for="tr-10k">Fall 10K Race Name &amp; Date</label>
+          <input type="text" id="tr-10k" placeholder="e.g. Phoenix 10K — Oct 24" value="${esc(tr.fall10kName)}" data-tracker-field="fall10kName">
+        </div>
+        <details class="plan-details">
+          <summary>Quarterly Gym Lifts Log (Baseline Jan 10 + Q1–Q4 Retests)</summary>
+          <table class="lifts-table">
+            <thead>
+              <tr><th>Period</th><th>Squat</th><th>Bench</th><th>Deadlift</th><th>OHP</th></tr>
+            </thead>
+            <tbody>${liftsRowsHtml}</tbody>
+          </table>
+        </details>
+      </article>
+
+      <!-- Leagues: Flag Football & Chess -->
+      <article class="goal-card" style="--g-color: var(--cat-leagues)">
+        <div class="goal-card-head">
+          <h2>${esc(secById.leagues.title)}</h2>
+          <span class="mini-month-badge">Night: ${FULL_WEEKDAY_NAMES[state.settings.leagueDayOfWeek]}</span>
+        </div>
+        <p class="goal-summary">${esc(secById.leagues.summary)}</p>
+        ${LEAGUE_LINKS.map(
+          (l) => `
+          <a class="league-link-card" href="${l.url}" target="_blank" rel="noopener noreferrer">
+            <strong>${esc(l.title)} &nearr;</strong>
+            <span>${esc(l.starts)}</span>
+          </a>`
+        ).join('')}
+        <div class="field">
+          <label for="quick-league-day">Move League Night on Calendar</label>
+          <select id="quick-league-day">
+            ${[1, 2, 3, 4, 5, 6, 7]
+              .map((d) => `<option value="${d}" ${state.settings.leagueDayOfWeek === d ? 'selected' : ''}>${FULL_WEEKDAY_NAMES[d]}</option>`)
+              .join('')}
+          </select>
+        </div>
+        ${renderChecklist(secById.leagues)}
+      </article>
+
+      <!-- Relationships & 15 Inner Circle -->
+      <article class="goal-card" style="--g-color: var(--cat-relationships)">
+        <div class="goal-card-head">
+          <h2>Relationships &amp; 15 Inner Circle</h2>
+          <span class="mini-month-badge">${state.innerCircle.length}/15 listed</span>
+        </div>
+        <p class="goal-summary">Weekly: call 2 close people + 1 date/family time. Monthly: 1 friend get-together + 2 new people met. Due Jan 10: list 15 people &amp; birthdays.</p>
+        <form id="add-person-form" class="form-row">
+          <input type="text" id="person-name" placeholder="Name" required aria-label="Person name" style="padding: 0.42rem 0.55rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface);">
+          <input type="text" id="person-rel" placeholder="Relation (e.g. Mom)" aria-label="Relation" style="padding: 0.42rem 0.55rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface);">
+          <input type="text" id="person-bday" placeholder="Birthday MM-DD" pattern="\\d{2}-\\d{2}" title="Format MM-DD, e.g. 07-14" aria-label="Birthday MM-DD" style="padding: 0.42rem 0.55rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface);">
+          <button type="submit" class="btn btn-primary">Add</button>
+        </form>
+        <div class="people-list">${peopleHtml}</div>
+      </article>
+
+      <!-- Become a Better Man (4 Pillars) -->
+      <article class="goal-card" style="--g-color: var(--cat-character)">
+        <div class="goal-card-head">
+          <h2>Become a Better Man</h2>
+          <span class="mini-month-badge">Scored 1–5 Sundays</span>
+        </div>
+        <p class="goal-summary">Score each trait every Sunday. In March, June, September, and December, ask someone close what they’ve noticed.</p>
+        <div class="form-stack">
+          ${CHARACTER_TRAITS.map(
+            (t) => `
+            <div class="trait-row">
+              <span class="trait-name">${esc(t.name)}</span>
+              <p class="trait-cue">${esc(t.cue)}</p>
+            </div>`
+          ).join('')}
+        </div>
+      </article>
+
+      <!-- Money, Health & Rest -->
+      <article class="goal-card" style="--g-color: var(--cat-life)">
+        <div class="goal-card-head">
+          <h2>${esc(secById.life.title)}</h2>
+          <span class="mini-month-badge">${savingsPct}% saved</span>
+        </div>
+        <p class="goal-summary">${esc(secById.life.summary)}</p>
+        <div class="form-row">
+          <div class="field">
+            <label for="tr-sav-goal">3-Month Savings Target ($)</label>
+            <input type="number" id="tr-sav-goal" min="0" step="250" value="${tr.savingsGoal || ''}" placeholder="e.g. 15000" data-tracker-num="savingsGoal">
+          </div>
+          <div class="field">
+            <label for="tr-sav-curr">Saved So Far ($)</label>
+            <input type="number" id="tr-sav-curr" min="0" step="100" value="${tr.savingsCurrent || ''}" placeholder="0" data-tracker-num="savingsCurrent">
+          </div>
+        </div>
+        <div class="progress-track" aria-label="${savingsPct}% of 3-month savings goal">
+          <div class="progress-fill" style="--q-color: var(--cat-fitness); --pct: ${savingsPct}%"></div>
+        </div>
+        ${renderChecklist(secById.life)}
+      </article>
+    </div>
+  `;
+}
+
+// ==========================================================================
+// Day Detail & Check-In Modal
+// ==========================================================================
+
+function openDayDialog(iso) {
+  ui.openDayIso = iso;
+  const dialog = document.getElementById('day-dialog');
+  renderDayDialogContent(iso);
+  if (!dialog.open) {
+    dialog.showModal();
+  }
+}
+
+function renderDayDialogContent(iso) {
+  const pd = Temporal.PlainDate.from(iso);
+  const q = getQuarterForDate(iso);
+  const events = getEventsForDate(iso, state);
+  const rhythm = getRhythmForDate(iso, state.settings);
+  const log = getDayLog(state, iso);
+
+  document.getElementById('day-dialog-eyebrow').textContent = `${q.name} • ${q.push}`;
+  document.getElementById('day-dialog-title').textContent = formatFullDate(iso);
+
+  // Find which week index this day belongs to (for quick jump to Sunday Review)
+  const matchingWeek = allWeeks.find((w) => w.days.includes(iso));
+
+  const eventsSectionHtml =
+    events.length > 0
+      ? `<div class="day-section">
+          <h2>Deadlines, Milestones &amp; Birthdays</h2>
+          <ul class="milestone-list">
+            ${events
+              .map((ev) => {
+                const done = Boolean(state.completedMilestones[ev.id]);
+                return `
+                  <li class="milestone-row" style="--item-color: ${catColor(ev.category)}">
+                    ${
+                      ev.source !== 'birthday'
+                        ? `<input type="checkbox" data-day-toggle-milestone="${esc(ev.id)}" ${done ? 'checked' : ''} aria-label="Complete ${esc(ev.title)}">`
+                        : ''
+                    }
+                    <div class="milestone-content">
+                      <strong class="${done ? 'is-done' : ''}">${ev.critical ? '★ ' : ''}${esc(ev.title)}</strong>
+                      ${ev.detail ? `<p class="milestone-meta">${esc(ev.detail)}</p>` : ''}
+                    </div>
+                    ${
+                      ev.source === 'custom'
+                        ? `<button type="button" class="text-btn" style="color: var(--cat-relationships);" data-delete-custom="${esc(ev.id)}" aria-label="Delete custom event">Delete</button>`
+                        : ''
+                    }
+                  </li>`;
+              })
+              .join('')}
+          </ul>
+        </div>`
+      : '';
+
+  const rhythmChecklistHtml = rhythm
+    .map((item) => {
+      const checked = Boolean(log.completedItems?.[item.id]);
+      return `
+        <li class="check-item ${checked ? 'is-done' : ''}" style="border-inline-start: 3px solid ${catColor(item.category)};">
+          <input type="checkbox" id="dr-${item.id}" data-day-rhythm="${item.id}" ${checked ? 'checked' : ''}>
+          <label for="dr-${item.id}">${esc(item.label)}</label>
+        </li>`;
+    })
+    .join('');
+
+  const body = document.getElementById('day-dialog-body');
+  body.innerHTML = `
+    ${eventsSectionHtml}
+
+    <div class="day-section">
+      <h2>Scheduled Rhythm for ${FULL_WEEKDAY_NAMES[pd.dayOfWeek]}</h2>
+      <ul class="checklist">${rhythmChecklistHtml}</ul>
+    </div>
+
+    <div class="day-section">
+      <h2>Daily Habit Check-In</h2>
+      <div class="habit-pill-grid">
+        <label class="habit-toggle-card" style="--h-color: var(--cat-fitness)">
+          <input type="checkbox" data-day-bool="wake630" ${log.wake630 ? 'checked' : ''}>
+          <span>Woke at ${esc(state.settings.wakeTime)}</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-fitness)">
+          <input type="checkbox" data-day-bool="bed1030" ${log.bed1030 ? 'checked' : ''}>
+          <span>In bed ${esc(state.settings.bedTime)}</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-fitness)">
+          <input type="checkbox" data-day-bool="gym" ${log.gym ? 'checked' : ''}>
+          <span>Gym Session</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-relationships)">
+          <input type="checkbox" data-day-bool="dateOrFamily" ${log.dateOrFamily ? 'checked' : ''}>
+          <span>Date / Family Time</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-character)">
+          <input type="checkbox" data-day-bool="kindAct" ${log.kindAct ? 'checked' : ''}>
+          <span>Deliberate Kind Act</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-leagues)">
+          <input type="checkbox" data-day-bool="chess" ${log.chess ? 'checked' : ''}>
+          <span>Rated Chess Game</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-leagues)">
+          <input type="checkbox" data-day-bool="league" ${log.league ? 'checked' : ''}>
+          <span>League Night</span>
+        </label>
+        <label class="habit-toggle-card" style="--h-color: var(--cat-life)">
+          <input type="checkbox" data-day-bool="rest" ${log.rest ? 'checked' : ''}>
+          <span>Rest Evening</span>
+        </label>
+      </div>
+    </div>
+
+    <div class="day-section">
+      <h2>Daily Numbers</h2>
+      <div class="form-row">
+        <div class="field">
+          <label for="dl-miles">Miles Run</label>
+          <input type="number" id="dl-miles" min="0" max="50" step="0.1" value="${log.miles || ''}" placeholder="0" data-day-num="miles">
+        </div>
+        <div class="field">
+          <label for="dl-apps">Tailored Job Apps</label>
+          <input type="number" id="dl-apps" min="0" max="50" value="${log.apps || ''}" placeholder="0" data-day-num="apps">
+        </div>
+        <div class="field">
+          <label for="dl-convos">Field Conversations</label>
+          <input type="number" id="dl-convos" min="0" max="50" value="${log.convos || ''}" placeholder="0" data-day-num="convos">
+        </div>
+        <div class="field">
+          <label for="dl-calls">Close People Called</label>
+          <input type="number" id="dl-calls" min="0" max="20" value="${log.calls || ''}" placeholder="0" data-day-num="calls">
+        </div>
+        <div class="field">
+          <label for="dl-profit">Side Profit ($)</label>
+          <input type="number" id="dl-profit" step="10" value="${log.sideProfit || ''}" placeholder="0" data-day-num="sideProfit">
+        </div>
+      </div>
+    </div>
+
+    <div class="day-section">
+      <h2>Notes &amp; Reflections</h2>
+      <div class="field">
+        <label for="dl-note">Daily log (wins, decisions made, lifts, who you talked to)</label>
+        <textarea id="dl-note" rows="3" placeholder="Capture anything worth remembering from today..." data-day-text="note">${esc(log.note || '')}</textarea>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.5rem; margin-block-start: 0.35rem;">
+        <button type="button" class="btn btn-subtle" id="btn-day-add-custom" data-add-for-date="${iso}">+ Add Deadline/Event on This Day</button>
+        ${
+          matchingWeek
+            ? `<button type="button" class="btn btn-primary" data-jump-week-review="${matchingWeek.index}">Open ${matchingWeek.shortLabel} Sunday Review &rarr;</button>`
+            : ''
+        }
+      </div>
+    </div>
+  `;
+}
+
+// ==========================================================================
+// Settings, Customization & Export Modal
+// ==========================================================================
+
+function openSettingsDialog() {
+  const dialog = document.getElementById('settings-dialog');
+  renderSettingsContent();
+  dialog.showModal();
+}
+
+function renderSettingsContent() {
+  const body = document.getElementById('settings-dialog-body');
+  const s = state.settings;
+  const storedScheme = getStoredColorScheme();
+  const currentSystem = getSystemColorSchemeLabel();
+
+  body.innerHTML = `
+    <div class="field">
+      <label>Appearance (Color Scheme)</label>
+      <div class="segmented-control" role="group" aria-label="Color scheme preference">
+        <button type="button" class="segmented-btn ${storedScheme === null ? 'is-active' : ''}" data-set-scheme="system" aria-pressed="${storedScheme === null}">
+          System (${currentSystem})
+        </button>
+        <button type="button" class="segmented-btn ${storedScheme === 'light' ? 'is-active' : ''}" data-set-scheme="light" aria-pressed="${storedScheme === 'light'}">
+          Light
+        </button>
+        <button type="button" class="segmented-btn ${storedScheme === 'dark' ? 'is-active' : ''}" data-set-scheme="dark" aria-pressed="${storedScheme === 'dark'}">
+          Dark
+        </button>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label for="set-league-day">Flag Football League Night</label>
+        <select id="set-league-day" data-setting-num="leagueDayOfWeek">
+          ${[1, 2, 3, 4, 5, 6, 7]
+            .map((d) => `<option value="${d}" ${s.leagueDayOfWeek === d ? 'selected' : ''}>${FULL_WEEKDAY_NAMES[d]}</option>`)
+            .join('')}
+        </select>
+      </div>
+      <div class="field">
+        <label for="set-rest-day">Rest Evening (Nothing to Achieve)</label>
+        <select id="set-rest-day" data-setting-num="restDayOfWeek">
+          ${[1, 2, 3, 4, 5, 6, 7]
+            .map((d) => `<option value="${d}" ${s.restDayOfWeek === d ? 'selected' : ''}>${FULL_WEEKDAY_NAMES[d]}</option>`)
+            .join('')}
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label for="set-league-name">League Name</label>
+        <input type="text" id="set-league-name" value="${esc(s.leagueName)}" data-setting-str="leagueName">
+      </div>
+      <div class="field">
+        <label for="set-week-start">Calendar Week Starts On</label>
+        <select id="set-week-start" data-setting-num="weekStartsOn">
+          <option value="1" ${s.weekStartsOn === 1 ? 'selected' : ''}>Monday (Matches Mon–Sun Rhythm)</option>
+          <option value="7" ${s.weekStartsOn === 7 ? 'selected' : ''}>Sunday</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label for="set-miles">Weekly Miles Target</label>
+        <input type="number" id="set-miles" min="1" max="100" step="0.5" value="${s.weeklyMilesTarget}" data-setting-num="weeklyMilesTarget">
+      </div>
+      <div class="field">
+        <label for="set-gym">Weekly Gym Floor</label>
+        <input type="number" id="set-gym" min="1" max="7" value="${s.weeklyGymFloor}" data-setting-num="weeklyGymFloor">
+      </div>
+      <div class="field">
+        <label for="set-wake">6:30 Wake Days / Wk</label>
+        <input type="number" id="set-wake" min="1" max="7" value="${s.weeklyWakeTarget}" data-setting-num="weeklyWakeTarget">
+      </div>
+    </div>
+
+    <div class="day-section" style="padding-block-start: 0.75rem; border-block-start: 1px solid var(--border);">
+      <h2>Export to Apple / Google Calendar (.ics)</h2>
+      <p class="goal-summary">Import all 2027 deadlines, birthdays, and optionally your recurring weekly rhythm directly into Apple Calendar, Google Calendar, or Outlook.</p>
+      <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+        <button type="button" class="btn btn-primary" id="btn-export-ics-full">Download Full 2027 .ics (Deadlines + Weekly Rhythm)</button>
+        <button type="button" class="btn btn-subtle" id="btn-export-ics-deadlines">Deadlines &amp; Birthdays Only .ics</button>
+      </div>
+    </div>
+
+    <div class="day-section">
+      <h2>Backup &amp; Restore Progress</h2>
+      <div style="display: flex; flex-wrap: wrap; gap: 0.5rem;">
+        <button type="button" class="btn btn-subtle" id="btn-export-json">Export JSON Backup</button>
+        <label class="btn btn-subtle" style="cursor: pointer;">
+          Import JSON Backup
+          <input type="file" id="input-import-json" accept="application/json" hidden>
+        </label>
+        <button type="button" class="btn btn-danger" id="btn-reset-data">Reset All Data</button>
+      </div>
+    </div>
+  `;
+}
+
+// ==========================================================================
+// Main Render Loop
+// ==========================================================================
+
+function render() {
+  // Update nav tabs active state
+  for (const tab of document.querySelectorAll('.nav-tab')) {
+    const isActive = tab.dataset.view === ui.view;
+    tab.classList.toggle('is-active', isActive);
+    tab.setAttribute('aria-pressed', String(isActive));
+  }
+
+  renderTelemetry();
+  renderControlStrip();
+
+  const root = document.getElementById('view-root');
+  if (ui.view === 'month') {
+    root.innerHTML = renderMonthView();
+  } else if (ui.view === 'year') {
+    root.innerHTML = renderYearView();
+  } else if (ui.view === 'week') {
+    root.innerHTML = renderWeekView();
+  } else if (ui.view === 'goals') {
+    root.innerHTML = renderGoalsView();
+  }
+}
+
+// ==========================================================================
+// Event Delegation & Wiring
+// ==========================================================================
+
+function ensureDayLog(iso) {
+  if (!state.days[iso]) {
+    state.days[iso] = getDayLog(state, iso);
+  }
+  return state.days[iso];
+}
+
+function ensureReview(sundayIso) {
+  if (!state.reviews[sundayIso]) {
+    state.reviews[sundayIso] = getReview(state, sundayIso);
+  }
+  return state.reviews[sundayIso];
+}
+
+function ensureMonthlyLog(ym) {
+  if (!state.monthlyLogs[ym]) {
+    state.monthlyLogs[ym] = getMonthlyLog(state, ym);
+  }
+  return state.monthlyLogs[ym];
+}
+
+function stepMonth(delta) {
+  const current = Temporal.PlainYearMonth.from({ year: ui.year, month: ui.month, calendar: 'iso8601' });
+  const next = current.add({ months: delta });
+  // Keep within Dec 2026 .. Dec 2027
+  const minYm = Temporal.PlainYearMonth.from({ year: 2026, month: 12, calendar: 'iso8601' });
+  const maxYm = Temporal.PlainYearMonth.from({ year: 2027, month: 12, calendar: 'iso8601' });
+  if (Temporal.PlainYearMonth.compare(next, minYm) < 0 || Temporal.PlainYearMonth.compare(next, maxYm) > 0) {
+    return;
+  }
+  ui.year = next.year;
+  ui.month = next.month;
+  render();
+}
+
+function jumpToToday() {
+  const today = getTodayPlainDate();
+  if (today.year === 2026 && today.month === 12) {
+    ui.year = 2026;
+    ui.month = 12;
+  } else if (today.year === 2027) {
+    ui.year = 2027;
+    ui.month = today.month;
+  } else {
+    ui.year = 2027;
+    ui.month = 1;
+  }
+
+  const todayStr = today.toString();
+  const wk = allWeeks.find((w) => w.days.includes(todayStr));
+  if (wk) ui.weekIndex = wk.index;
+
+  render();
+  if (today.year === 2027 || (today.year === 2026 && today.month === 12 && today.day >= 21)) {
+    openDayDialog(todayStr);
+  } else {
+    showToast('Jumped to January 2027 kickoff');
+  }
+}
+
+function openAddEventDialog(prefillDate) {
+  const dialog = document.getElementById('event-dialog');
+  const select = document.getElementById('ev-category');
+  select.innerHTML = Object.values(CATEGORIES)
+    .map((c) => `<option value="${c.id}">${esc(c.label)}</option>`)
+    .join('');
+
+  const dateInput = document.getElementById('ev-date');
+  if (prefillDate) {
+    dateInput.value = prefillDate;
+  } else {
+    const today = getTodayPlainDate().toString();
+    dateInput.value = today >= '2026-12-21' && today <= '2027-12-31' ? today : '2027-01-15';
+  }
+  document.getElementById('ev-title').value = '';
+  document.getElementById('ev-detail').value = '';
+  document.getElementById('ev-critical').checked = false;
+  dialog.showModal();
+}
+
+function wireEvents() {
+  // Primary navigation tabs
+  document.querySelector('.primary-nav').addEventListener('click', (e) => {
+    const tab = e.target.closest('.nav-tab');
+    if (!tab) return;
+    ui.view = tab.dataset.view;
+    render();
+  });
+
+  // Header & Footer buttons
+  document.getElementById('btn-jump-today').addEventListener('click', jumpToToday);
+  document.getElementById('btn-add-event').addEventListener('click', () => openAddEventDialog());
+  document.getElementById('btn-open-settings').addEventListener('click', openSettingsDialog);
+  document.getElementById('btn-footer-settings').addEventListener('click', openSettingsDialog);
+  document.getElementById('btn-footer-ics').addEventListener('click', () => {
+    const ics = buildIcsFile(state, true);
+    triggerDownload('2027_Plan_Calendar.ics', ics, 'text/calendar;charset=utf-8');
+    showToast('Downloaded 2027_Plan_Calendar.ics');
+  });
+
+  // Control strip delegation (month switcher, jump chips, category filters)
+  document.getElementById('control-strip').addEventListener('click', (e) => {
+    if (e.target.closest('#btn-prev-month')) {
+      stepMonth(-1);
+      return;
+    }
+    if (e.target.closest('#btn-next-month')) {
+      stepMonth(1);
+      return;
+    }
+    const jumpBtn = e.target.closest('[data-jump-month]');
+    if (jumpBtn) {
+      ui.year = Number(jumpBtn.dataset.jumpYear);
+      ui.month = Number(jumpBtn.dataset.jumpMonth);
+      render();
+      return;
+    }
+    const filterBtn = e.target.closest('[data-filter-cat]');
+    if (filterBtn) {
+      ui.activeCategory = filterBtn.dataset.filterCat;
+      render();
+    }
+  });
+
+  // Main view delegation (click)
+  const viewRoot = document.getElementById('view-root');
+  viewRoot.addEventListener('click', (e) => {
+    // Open Day Detail Dialog
+    const openDayBtn = e.target.closest('[data-open-day]');
+    if (openDayBtn) {
+      openDayDialog(openDayBtn.dataset.openDay);
+      return;
+    }
+
+    // Zoom into month from Year View
+    const openMonthBtn = e.target.closest('[data-open-month]');
+    if (openMonthBtn) {
+      ui.year = Number(openMonthBtn.dataset.openMonthYear);
+      ui.month = Number(openMonthBtn.dataset.openMonth);
+      ui.view = 'month';
+      render();
+      return;
+    }
+
+    // Week navigation
+    if (e.target.closest('#btn-prev-week')) {
+      if (ui.weekIndex > 0) {
+        ui.weekIndex--;
+        render();
+      }
+      return;
+    }
+    if (e.target.closest('#btn-next-week')) {
+      if (ui.weekIndex < allWeeks.length - 1) {
+        ui.weekIndex++;
+        render();
+      }
+      return;
+    }
+
+    // Quick daily toggle in Week view
+    const qt = e.target.closest('[data-quick-toggle]');
+    if (qt) {
+      const iso = qt.dataset.quickToggle;
+      const field = qt.dataset.field;
+      const d = ensureDayLog(iso);
+      d[field] = !d[field];
+      commit();
+      return;
+    }
+
+    // Sunday review 1-5 score button
+    const scoreBtn = e.target.closest('[data-review-score]');
+    if (scoreBtn) {
+      const sundayIso = scoreBtn.dataset.reviewScore;
+      const trait = scoreBtn.dataset.trait;
+      const score = Number(scoreBtn.dataset.score);
+      const rev = ensureReview(sundayIso);
+      rev.scores[trait] = rev.scores[trait] === score ? 0 : score;
+      commit();
+      return;
+    }
+
+    // Remove inner circle person
+    const rmPerson = e.target.closest('[data-remove-person]');
+    if (rmPerson) {
+      const id = rmPerson.dataset.removePerson;
+      state.innerCircle = state.innerCircle.filter((p) => p.id !== id);
+      commit();
+      showToast('Removed from Inner Circle');
+    }
+  });
+
+  // Main view delegation (change / input)
+  viewRoot.addEventListener('change', (e) => {
+    const t = e.target;
+
+    if (t.id === 'week-selector') {
+      ui.weekIndex = Number(t.value);
+      render();
+      return;
+    }
+
+    if (t.id === 'quick-league-day') {
+      state.settings.leagueDayOfWeek = Number(t.value);
+      commit();
+      showToast(`League night moved to ${FULL_WEEKDAY_NAMES[state.settings.leagueDayOfWeek]}`);
+      return;
+    }
+
+    if (t.dataset.toggleMilestone) {
+      state.completedMilestones[t.dataset.toggleMilestone] = t.checked;
+      commit();
+      return;
+    }
+
+    if (t.dataset.togglePlaybook) {
+      state.completedPlaybook[t.dataset.togglePlaybook] = t.checked;
+      commit();
+      return;
+    }
+
+    if (t.dataset.monthGettogether) {
+      const ml = ensureMonthlyLog(t.dataset.monthGettogether);
+      ml.getTogether = t.checked;
+      commit({ renderView: false });
+      return;
+    }
+
+    if (t.dataset.monthNewpeople) {
+      const ml = ensureMonthlyLog(t.dataset.monthNewpeople);
+      ml.newPeople = Number(t.value) || 0;
+      commit({ renderView: false });
+      return;
+    }
+
+    if (t.dataset.monthProfit) {
+      const ml = ensureMonthlyLog(t.dataset.monthProfit);
+      ml.sideProfit = Number(t.value) || 0;
+      commit({ renderView: false });
+      return;
+    }
+
+    if (t.dataset.reviewDone) {
+      const rev = ensureReview(t.dataset.reviewDone);
+      rev.completed = t.checked;
+      commit({ renderView: false });
+      showToast(t.checked ? 'Sunday Review marked complete!' : 'Sunday Review reopened');
+      return;
+    }
+
+    if (t.dataset.trackerField) {
+      state.trackers[t.dataset.trackerField] = t.value;
+      commit({ renderView: false });
+      return;
+    }
+
+    if (t.dataset.trackerNum) {
+      state.trackers[t.dataset.trackerNum] = Number(t.value) || 0;
+      commit();
+      return;
+    }
+
+    if (t.dataset.sideIdea !== undefined) {
+      state.trackers.sideIdeas[Number(t.dataset.sideIdea)] = t.value;
+      commit({ renderView: false });
+      return;
+    }
+
+    if (t.dataset.liftPeriod && t.dataset.liftName) {
+      state.trackers.lifts[t.dataset.liftPeriod][t.dataset.liftName] = t.value;
+      commit({ renderView: false });
+      return;
+    }
+  });
+
+  // Live text saving in Sunday Review without losing focus
+  viewRoot.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.dataset.reviewField && t.dataset.sunday) {
+      const rev = ensureReview(t.dataset.sunday);
+      rev[t.dataset.reviewField] = t.value;
+      saveState(state);
+      return;
+    }
+    if (t.dataset.reviewTop !== undefined && t.dataset.sunday) {
+      const rev = ensureReview(t.dataset.sunday);
+      if (!Array.isArray(rev.topThree)) rev.topThree = ['', '', ''];
+      rev.topThree[Number(t.dataset.reviewTop)] = t.value;
+      saveState(state);
+    }
+  });
+
+  // Add inner circle person form submit
+  viewRoot.addEventListener('submit', (e) => {
+    if (e.target.id !== 'add-person-form') return;
+    e.preventDefault();
+    const name = document.getElementById('person-name').value.trim();
+    const relation = document.getElementById('person-rel').value.trim();
+    const birthday = document.getElementById('person-bday').value.trim();
+    if (!name) return;
+    state.innerCircle.push({
+      id: `p-${Date.now()}`,
+      name,
+      relation,
+      birthday,
+    });
+    commit();
+    showToast(`Added ${name}${birthday ? ' (+ birthday on calendar)' : ''}`);
+  });
+
+  // Day Dialog controls
+  const dayDialog = document.getElementById('day-dialog');
+  document.getElementById('day-prev-btn').addEventListener('click', () => {
+    if (!ui.openDayIso) return;
+    const prev = Temporal.PlainDate.from(ui.openDayIso).subtract({ days: 1 });
+    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2026-12-21')) < 0) return;
+    openDayDialog(prev.toString());
+  });
+  document.getElementById('day-next-btn').addEventListener('click', () => {
+    if (!ui.openDayIso) return;
+    const next = Temporal.PlainDate.from(ui.openDayIso).add({ days: 1 });
+    if (Temporal.PlainDate.compare(next, Temporal.PlainDate.from('2027-12-31')) > 0) return;
+    openDayDialog(next.toString());
+  });
+
+  dayDialog.addEventListener('change', (e) => {
+    if (!ui.openDayIso) return;
+    const t = e.target;
+    const log = ensureDayLog(ui.openDayIso);
+
+    if (t.dataset.dayToggleMilestone) {
+      state.completedMilestones[t.dataset.dayToggleMilestone] = t.checked;
+      commit();
+      renderDayDialogContent(ui.openDayIso);
+      return;
+    }
+
+    if (t.dataset.dayRhythm) {
+      if (!log.completedItems) log.completedItems = {};
+      log.completedItems[t.dataset.dayRhythm] = t.checked;
+      // Sync smart habit shortcuts when checking rhythm items
+      if (t.dataset.dayRhythm === 'wake-630') log.wake630 = t.checked;
+      if (t.dataset.dayRhythm.startsWith('gym-')) log.gym = t.checked;
+      if (t.dataset.dayRhythm === 'chess-sun') log.chess = t.checked;
+      if (t.dataset.dayRhythm === 'league-night') log.league = t.checked;
+      if (t.dataset.dayRhythm.startsWith('rest-')) log.rest = t.checked;
+      commit();
+      renderDayDialogContent(ui.openDayIso);
+      return;
+    }
+
+    if (t.dataset.dayBool) {
+      log[t.dataset.dayBool] = t.checked;
+      commit();
+      return;
+    }
+
+    if (t.dataset.dayNum) {
+      log[t.dataset.dayNum] = Number(t.value) || 0;
+      commit();
+      return;
+    }
+  });
+
+  dayDialog.addEventListener('input', (e) => {
+    if (!ui.openDayIso) return;
+    const t = e.target;
+    if (t.dataset.dayText === 'note') {
+      const log = ensureDayLog(ui.openDayIso);
+      log.note = t.value;
+      saveState(state);
+    }
+  });
+
+  dayDialog.addEventListener('click', (e) => {
+    const addBtn = e.target.closest('[data-add-for-date]');
+    if (addBtn) {
+      const targetDate = addBtn.dataset.addForDate;
+      dayDialog.close();
+      openAddEventDialog(targetDate);
+      return;
+    }
+
+    const jumpRev = e.target.closest('[data-jump-week-review]');
+    if (jumpRev) {
+      ui.weekIndex = Number(jumpRev.dataset.jumpWeekReview);
+      ui.view = 'week';
+      dayDialog.close();
+      render();
+      return;
+    }
+
+    const delCustom = e.target.closest('[data-delete-custom]');
+    if (delCustom) {
+      const id = delCustom.dataset.deleteCustom;
+      state.customEvents = state.customEvents.filter((c) => c.id !== id);
+      commit();
+      renderDayDialogContent(ui.openDayIso);
+      showToast('Deleted custom event');
+    }
+  });
+
+  // Custom Event Dialog
+  const eventDialog = document.getElementById('event-dialog');
+  document.getElementById('ev-cancel-btn').addEventListener('click', () => eventDialog.close());
+  document.getElementById('custom-event-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const date = document.getElementById('ev-date').value;
+    const title = document.getElementById('ev-title').value.trim();
+    const category = document.getElementById('ev-category').value;
+    const detail = document.getElementById('ev-detail').value.trim();
+    const critical = document.getElementById('ev-critical').checked;
+    if (!date || !title) return;
+
+    state.customEvents.push({
+      id: `custom-${Date.now()}`,
+      date,
+      title,
+      category,
+      detail,
+      critical,
+      phase: 'Custom',
+    });
+
+    const pd = Temporal.PlainDate.from(date);
+    ui.year = pd.year;
+    ui.month = pd.month;
+    eventDialog.close();
+    commit();
+    showToast(`Added "${title}" on ${formatShortDate(date)}`);
+  });
+
+  // Settings Dialog
+  const settingsDialog = document.getElementById('settings-dialog');
+  settingsDialog.addEventListener('click', (e) => {
+    const schemeBtn = e.target.closest('[data-set-scheme]');
+    if (schemeBtn) {
+      const val = schemeBtn.dataset.setScheme;
+      applyColorScheme(val === 'system' ? null : val);
+      renderSettingsContent();
+      showToast(`Theme set to ${val}`);
+      return;
+    }
+
+    if (e.target.closest('#btn-export-ics-full')) {
+      const ics = buildIcsFile(state, true);
+      triggerDownload('2027_Plan_Full_Calendar.ics', ics, 'text/calendar;charset=utf-8');
+      showToast('Downloaded full 2027 .ics calendar');
+      return;
+    }
+
+    if (e.target.closest('#btn-export-ics-deadlines')) {
+      const ics = buildIcsFile(state, false);
+      triggerDownload('2027_Plan_Deadlines.ics', ics, 'text/calendar;charset=utf-8');
+      showToast('Downloaded deadlines & birthdays .ics');
+      return;
+    }
+
+    if (e.target.closest('#btn-export-json')) {
+      triggerDownload(
+        `2027_plan_backup_${getTodayPlainDate().toString()}.json`,
+        JSON.stringify(state, null, 2),
+        'application/json'
+      );
+      showToast('Exported JSON backup');
+      return;
+    }
+
+    if (e.target.closest('#btn-reset-data')) {
+      if (window.confirm('Reset all logged habits, Sunday reviews, custom dates, and checklists?')) {
+        state = createInitialState();
+        commit();
+        renderSettingsContent();
+        showToast('All 2027 Plan data reset');
+      }
+    }
+  });
+
+  settingsDialog.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.settingNum) {
+      state.settings[t.dataset.settingNum] = Number(t.value);
+      commit();
+      return;
+    }
+    if (t.dataset.settingStr) {
+      state.settings[t.dataset.settingStr] = t.value;
+      commit();
+      return;
+    }
+    if (t.id === 'input-import-json' && t.files && t.files[0]) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const imported = JSON.parse(String(reader.result));
+          state = { ...createInitialState(), ...imported };
+          commit();
+          renderSettingsContent();
+          showToast('Backup restored successfully!');
+        } catch {
+          showToast('Invalid JSON backup file');
+        }
+      };
+      reader.readAsText(t.files[0]);
+    }
+  });
+
+  // Sync color-scheme override across tabs & system preference display
+  window.addEventListener('storage', (e) => {
+    if (e.key === 'color-scheme') {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.content = e.newValue === 'light' || e.newValue === 'dark' ? e.newValue : 'light dark';
+      if (settingsDialog.open) renderSettingsContent();
+    }
+  });
+
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    if (settingsDialog.open) renderSettingsContent();
+  });
+}
+
+// ==========================================================================
+// Bootstrap (Conditional Temporal Polyfill per Modern Web Guidance)
+// ==========================================================================
+
+async function initializeApp() {
+  state = loadState();
+  allWeeks = getAllPlanWeeks();
+
+  // Default to Dec 2026 Prep if currently in late Dec 2026, or matching month in 2027
+  const today = getTodayPlainDate();
+  if (today.year === 2026 && today.month === 12) {
+    ui.year = 2026;
+    ui.month = 12;
+  } else if (today.year === 2027) {
+    ui.year = 2027;
+    ui.month = today.month;
+  } else {
+    ui.year = 2027;
+    ui.month = 1;
+  }
+
+  const currentWeek = allWeeks.find((w) => w.days.includes(today.toString()));
+  ui.weekIndex = currentWeek ? currentWeek.index : 1;
+
+  installDialogFallbacks();
+  wireEvents();
+  render();
+}
+
+(async () => {
+  if (typeof Temporal === 'undefined') {
+    const module = await import('https://esm.sh/temporal-polyfill@0.3.0');
+    globalThis.Temporal = module.Temporal;
+    if (module.toTemporalInstant && !Date.prototype.toTemporalInstant) {
+      Date.prototype.toTemporalInstant = module.toTemporalInstant;
+    }
+  }
+  initializeApp();
+})();

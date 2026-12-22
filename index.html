@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const savedScheme = localStorage.getItem('color-scheme');
+      if (savedScheme === 'light' || savedScheme === 'dark') {
+        document.querySelector('meta[name="color-scheme"]').content = savedScheme;
+      }
+    } catch {}
+  </script>
+  <title>2027 Plan — Full-Year Goal Calendar &amp; Command Center</title>
+  <meta name="description" content="Interactive 365-day calendar, weekly rhythm tracker, Sunday review scorecard, and quarterly roadmap for the 2027 Plan.">
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <div class="brand-badge" aria-hidden="true">27</div>
+        <div class="brand-text">
+          <h1 class="site-title">2027 Plan</h1>
+          <p class="site-subtitle">Drafted Dec 21, 2026 &middot; 9 Goals, 4 Quarters, 365 Days</p>
+        </div>
+      </div>
+
+      <nav class="primary-nav" aria-label="Calendar views">
+        <button type="button" class="nav-tab is-active" data-view="month" aria-pressed="true">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M3 8.5h14M7 2.5v3M13 2.5v3"/></svg>
+          <span>Month</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="year" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="2.5" y="3" width="6" height="6" rx="1.2"/><rect x="11.5" y="3" width="6" height="6" rx="1.2"/><rect x="2.5" y="11" width="6" height="6" rx="1.2"/><rect x="11.5" y="11" width="6" height="6" rx="1.2"/></svg>
+          <span>365-Day Year</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="week" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h9"/><circle cx="15.5" cy="14.5" r="2"/></svg>
+          <span>Week &amp; Sunday Review</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="goals" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><circle cx="10" cy="10" r="1" fill="currentColor"/></svg>
+          <span>Goals &amp; Playbook</span>
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="btn btn-subtle" id="btn-jump-today" title="Jump to current date">
+          Today
+        </button>
+        <button type="button" class="btn btn-primary" id="btn-add-event">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg>
+          <span>Add Date</span>
+        </button>
+        <button type="button" class="btn btn-icon" id="btn-open-settings" aria-label="Customize plan, export calendar, and appearance settings">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="10" cy="10" r="2.8"/><path d="M10 2.5v2M10 15.5v2M3.5 10h2M14.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M15.3 4.7l-1.4 1.4M6.1 13.9l-1.4 1.4"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Live Year Telemetry Strip -->
+    <div class="telemetry-bar" id="telemetry-bar" aria-label="2027 live progress metrics"></div>
+  </header>
+
+  <main id="main-content" class="app-main">
+    <!-- Category Filter & Quarter Context Bar (shown on Month & Year views) -->
+    <section class="control-strip" id="control-strip" aria-label="Calendar filters and navigation">
+      <div class="control-strip-top" id="view-subnav"></div>
+      <div class="filter-bar" id="category-filters" role="group" aria-label="Filter calendar by goal category"></div>
+    </section>
+
+    <!-- Primary Dynamic View Container -->
+    <section id="view-root" class="view-root" aria-live="polite"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p><strong>2027 Plan</strong> &middot; All logs, checklists, birthdays, and Sunday reviews auto-save locally in your browser.</p>
+      <div class="footer-links">
+        <button type="button" class="text-btn" id="btn-footer-ics">Download .ics Calendar</button>
+        <span aria-hidden="true">&middot;</span>
+        <button type="button" class="text-btn" id="btn-footer-settings">Backup &amp; Customize</button>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Day Detail & Check-In Modal -->
+  <dialog id="day-dialog" class="modal-dialog modal-lg" closedby="any" aria-labelledby="day-dialog-title">
+    <div class="modal-header">
+      <div>
+        <p class="modal-eyebrow" id="day-dialog-eyebrow"></p>
+        <h1 class="modal-title" id="day-dialog-title">Day Details</h1>
+      </div>
+      <div class="modal-header-actions">
+        <button type="button" class="btn btn-icon" id="day-prev-btn" aria-label="Previous day">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>
+        </button>
+        <button type="button" class="btn btn-icon" id="day-next-btn" aria-label="Next day">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M7.5 4.5L13 10l-5.5 5.5"/></svg>
+        </button>
+        <form method="dialog">
+          <button class="btn btn-icon" value="close" aria-label="Close day dialog">
+            <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+    <div class="modal-body" id="day-dialog-body"></div>
+  </dialog>
+
+  <!-- Add Custom Date / Deadline Modal -->
+  <dialog id="event-dialog" class="modal-dialog modal-sm" closedby="any" aria-labelledby="event-dialog-title">
+    <div class="modal-header">
+      <h1 class="modal-title" id="event-dialog-title">Add Custom Date or Deadline</h1>
+      <form method="dialog">
+        <button class="btn btn-icon" value="close" aria-label="Close add date dialog">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+        </button>
+      </form>
+    </div>
+    <form id="custom-event-form" class="modal-body form-stack">
+      <div class="field">
+        <label for="ev-date">Date</label>
+        <input type="date" id="ev-date" min="2026-12-21" max="2027-12-31" required autofocus>
+      </div>
+      <div class="field">
+        <label for="ev-title">Title</label>
+        <input type="text" id="ev-title" placeholder="e.g., Fall 10K Race, Dentist, Attorney Meeting" required maxlength="120">
+      </div>
+      <div class="field">
+        <label for="ev-category">Goal Category</label>
+        <select id="ev-category"></select>
+      </div>
+      <div class="field">
+        <label for="ev-detail">Notes (optional)</label>
+        <textarea id="ev-detail" rows="3" placeholder="Details, location, prep reminders..."></textarea>
+      </div>
+      <label class="checkbox-row">
+        <input type="checkbox" id="ev-critical">
+        <span>Highlight as key deadline</span>
+      </label>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-subtle" id="ev-cancel-btn">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save to Calendar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Settings, Appearance & Export Modal -->
+  <dialog id="settings-dialog" class="modal-dialog modal-md" closedby="any" aria-labelledby="settings-dialog-title">
+    <div class="modal-header">
+      <h1 class="modal-title" id="settings-dialog-title">Customize Plan &amp; Settings</h1>
+      <form method="dialog">
+        <button class="btn btn-icon" value="close" aria-label="Close settings dialog">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg>
+        </button>
+      </form>
+    </div>
+    <div class="modal-body form-stack" id="settings-dialog-body"></div>
+  </dialog>
+
+  <!-- Toast Live Region -->
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
