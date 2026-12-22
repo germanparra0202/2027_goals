@@ -75,9 +75,30 @@ export function getQuarterForDate(iso) {
 }
 
 /**
+ * Returns phase-aware actionable instructions for Side Business work blocks
+ * based on the exact calendar date in the 2027 Plan.
+ */
+function getSideBizDetail(pd) {
+  const iso = pd.toString();
+  if (iso <= '2027-02-15') {
+    return 'List 3 ideas built on existing skills & talk to 10 possible customers (due Feb 15).';
+  }
+  if (iso <= '2027-03-31') {
+    return 'Pick ONE business to run until it works & set a strict startup spending limit (due Mar 31).';
+  }
+  if (iso <= '2027-06-30') {
+    return 'Build and sell to land your first paying customers — count profit, not revenue (due Jun 30).';
+  }
+  if (iso <= '2027-09-30') {
+    return 'Grow net profit to $2,000/month — treat quarterly numbers as early warnings (due Sep 30).';
+  }
+  return 'Scale net profit from $2,000/mo to $5,000/month in December (deadline Dec 31).';
+}
+
+/**
  * Computes the dynamic daily rhythm items for any calendar date,
  * reflecting the user's movable League Night, running ramp-up (Jan vs Feb+),
- * and job search sprint months (Feb–May).
+ * job search sprint months (Feb–May), and phase-specific instructions.
  */
 export function getRhythmForDate(iso, settings) {
   const pd = Temporal.PlainDate.from(iso);
@@ -86,28 +107,47 @@ export function getRhythmForDate(iso, settings) {
   const items = [];
 
   // Daily baseline habit: 6:30 AM wake-up / 10:30 PM bed
+  const isBeforeFeb = pd.year < 2027 || pd.month === 1;
   items.push({
     id: 'wake-630',
-    label: `Wake ${settings.wakeTime} (Bed ${settings.bedTime})`,
+    label: `Wake at ${settings.wakeTime} (In bed by ${settings.bedTime})`,
     short: settings.wakeTime,
+    detail: isBeforeFeb
+      ? `Target ${settings.weeklyWakeTarget}/7 days steady by Jan 31. Put phone out of reach at ${settings.bedTime}.`
+      : `Hold ${settings.weeklyWakeTarget}/7 days steady all year. Put phone out of reach at ${settings.bedTime}.`,
     category: 'fitness',
     type: 'wake',
+    syncField: 'wake630',
   });
 
   for (const item of base.items) {
-    // Filter job application rhythm items outside Jan-Jun (still editable, just lighter in Q3/Q4)
     if (item.id === 'apps-mon') {
       if (pd.year === 2027 && pd.month >= 2 && pd.month <= 5) {
         items.push({
           ...item,
-          label: '5 Tailored Apps + 5 Field Convos (Weekly Target)',
+          label: 'Job Sprint: 5 Tailored Apps + 5 Field Convos',
           short: 'Apps/Convos',
+          detail:
+            pd.month >= 4
+              ? 'Weekly sprint target (Feb–May). Apply Apr 1 checkpoint lessons: fix resume if no interviews, practice if no offers.'
+              : 'Weekly sprint target (Feb–May): send 5 tailored applications & hold 5 conversations with people in the field.',
         });
-      } else if (pd.year === 2027 && (pd.month === 1 || pd.month === 6)) {
+      } else if (pd.year === 2027 && pd.month === 1) {
         items.push({
           ...item,
-          label: pd.month === 1 ? 'Job Prep (Target Role, Resume, 30 Companies)' : 'Job Interviews & Offer Negotiation',
-          short: pd.month === 1 ? 'Job Prep' : 'Interviews',
+          label: 'Job Prep: Role Target, Resume & 30 Companies',
+          short: 'Job Prep',
+          detail:
+            pd.day <= 10
+              ? 'Define target role, industry & location and confirm $200k total comp (due Jan 10).'
+              : 'Finish resume & LinkedIn, list 30 target companies, and identify skill/credential gaps (due Jan 31).',
+        });
+      } else if (pd.year === 2027 && pd.month === 6) {
+        items.push({
+          ...item,
+          label: 'Job Interviews & Offer Review',
+          short: 'Interviews',
+          detail: 'Close signed $200k offer by June 30. Check employer outside-work & IP ownership terms before signing!',
         });
       }
       continue;
@@ -119,11 +159,14 @@ export function getRhythmForDate(iso, settings) {
       const runTitle =
         dow === 6
           ? `Long Run (${targetMi}+ mi)`
-          : `Run (${targetMi} mi${isJanOrPrep ? ' ramp' : ''})`;
+          : `Run (${targetMi} mi${isJanOrPrep ? ' Jan ramp' : ''})`;
       items.push({
         ...item,
         label: runTitle,
         short: `Run ${targetMi}m`,
+        detail: isJanOrPrep
+          ? 'January ramp-up (2, 2, and 3 mi). Build cleanly to 8+ miles/week by Feb 1.'
+          : `Part of your ${settings.weeklyMilesTarget}+ miles/week target (hold all year; train for Fall 10K).`,
         targetMiles: targetMi,
       });
       continue;
@@ -131,48 +174,84 @@ export function getRhythmForDate(iso, settings) {
 
     if (item.id === 'rest-sun') {
       if (dow === settings.restDayOfWeek) {
-        items.push({ ...item, short: 'Rest Eve' });
+        items.push({
+          ...item,
+          short: 'Rest Eve',
+          detail: 'Protect one evening a week with nothing to achieve so the full-year pace stays sustainable.',
+          syncField: 'rest',
+        });
       }
       continue;
     }
 
     if (item.id === 'gym-mon' || item.id === 'gym-wed' || item.id === 'gym-fri') {
-      items.push({ ...item, short: 'Gym' });
+      items.push({
+        ...item,
+        short: 'Gym',
+        detail: `Full-body floor (${settings.weeklyGymFloor}–5×/wk: Mon/Wed/Fri). Add extra days only when sleep & running are on track.`,
+        syncField: 'gym',
+      });
       continue;
     }
 
     if (item.id === 'biz-tue' || item.id === 'biz-thu' || item.id === 'biz-sat') {
-      items.push({ ...item, short: 'Side Biz' });
+      items.push({
+        ...item,
+        short: 'Side Biz',
+        detail: getSideBizDetail(pd),
+      });
       continue;
     }
 
     if (item.id === 'call-wed') {
-      items.push({ ...item, short: 'Call Close' });
+      items.push({
+        ...item,
+        short: 'Call Close',
+        detail: 'Weekly goal: call 2 people close to you (15 Inner Circle) so you never drift.',
+      });
       continue;
     }
 
     if (item.id === 'social-fri') {
-      items.push({ ...item, short: 'Date/Friends' });
+      items.push({
+        ...item,
+        short: 'Date/Friends',
+        detail: 'Weekly planned date or family time (plus 1 friend get-together & 2 new people met each month).',
+        syncField: 'dateOrFamily',
+      });
       continue;
     }
 
     if (item.id === 'call-sat') {
-      items.push({ ...item, short: 'Kind Act' });
+      items.push({
+        ...item,
+        short: 'Kind Act',
+        detail: 'Second weekly close call + one deliberate act for someone close, without being asked.',
+        syncField: 'kindAct',
+      });
       continue;
     }
 
     if (item.id === 'chess-sun') {
-      // Only show chess after Jan 15 or always as weekly game
-      items.push({ ...item, short: 'Chess' });
+      items.push({
+        ...item,
+        short: 'Chess',
+        detail: 'Play 1 rated or league chess game this week (online or in person). Join club/league by Jan 31.',
+        syncField: 'chess',
+      });
       continue;
     }
 
     if (item.id === 'review-sun') {
-      items.push({ ...item, short: 'Review' });
+      items.push({
+        ...item,
+        short: 'Review',
+        detail: 'Check miles/gym/6:30, score 4 character traits (1–5), review apps/convos/profit, who you called, and write Top 3 for next week.',
+      });
       continue;
     }
 
-    items.push({ ...item, short: item.label });
+    items.push({ ...item, short: item.label, detail: '' });
   }
 
   // Inject custom rest day if moved off Sunday
@@ -181,7 +260,9 @@ export function getRhythmForDate(iso, settings) {
       id: 'rest-custom',
       label: 'Rest Evening (Nothing to Achieve)',
       short: 'Rest Eve',
+      detail: 'Protect one evening a week with nothing to achieve.',
       category: 'life',
+      syncField: 'rest',
     });
   }
 
@@ -192,11 +273,64 @@ export function getRhythmForDate(iso, settings) {
       id: 'league-night',
       label: `${settings.leagueName || 'Flag Football League'} Night`,
       short: 'League',
+      detail: 'Show up, compete, and connect with teammates. Move league night anytime in Settings.',
       category: 'leagues',
+      syncField: 'league',
     });
   }
 
   return items;
+}
+
+/**
+ * Returns upcoming events/deadlines within the next `windowDays` after `iso`,
+ * plus any unchecked deadlines from the prior 21 days so nothing slips through the cracks.
+ */
+export function getUpcomingAndOverdueEvents(iso, state, windowDays = 14) {
+  const basePd = Temporal.PlainDate.from(iso);
+  const allEvents = [
+    ...PLAN_MILESTONES.map((m) => ({ ...m, source: 'plan' })),
+    ...(state.customEvents || []).map((c) => ({ ...c, source: 'custom' })),
+  ];
+
+  // Also project inner-circle birthdays for 2027
+  for (const person of state.innerCircle || []) {
+    if (!person.birthday || !/^\d{2}-\d{2}$/.test(person.birthday)) continue;
+    allEvents.push({
+      id: `bday-${person.id}`,
+      date: `2027-${person.birthday}`,
+      title: `🎂 ${person.name}'s Birthday`,
+      category: 'relationships',
+      detail: person.relation || 'Inner Circle',
+      critical: false,
+      source: 'birthday',
+    });
+  }
+
+  const upcoming = [];
+  const overdue = [];
+
+  for (const ev of allEvents) {
+    let evPd;
+    try {
+      evPd = Temporal.PlainDate.from(ev.date);
+    } catch {
+      continue;
+    }
+    const diffDays = basePd.until(evPd, { largestUnit: 'day' }).days;
+    const isDone = Boolean(state.completedMilestones[ev.id]);
+
+    if (diffDays > 0 && diffDays <= windowDays) {
+      upcoming.push({ ...ev, diffDays, isDone });
+    } else if (diffDays < 0 && diffDays >= -21 && !isDone && ev.source !== 'birthday') {
+      overdue.push({ ...ev, diffDays: Math.abs(diffDays), isDone });
+    }
+  }
+
+  upcoming.sort((a, b) => a.diffDays - b.diffDays || Number(b.critical) - Number(a.critical));
+  overdue.sort((a, b) => a.diffDays - b.diffDays);
+
+  return { upcoming, overdue };
 }
 
 /**

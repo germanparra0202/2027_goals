@@ -35,6 +35,7 @@ import {
   getQuarterForDate,
   getRhythmForDate,
   getTodayPlainDate,
+  getUpcomingAndOverdueEvents,
 } from './calendar.js';
 
 // App runtime state
@@ -1143,6 +1144,8 @@ function openDayDialog(iso) {
   ui.openDayIso = iso;
   const dialog = document.getElementById('day-dialog');
   renderDayDialogContent(iso);
+  const body = document.getElementById('day-dialog-body');
+  if (body) body.scrollTop = 0;
   if (!dialog.open) {
     dialog.showModal();
   }
@@ -1154,37 +1157,156 @@ function renderDayDialogContent(iso) {
   const events = getEventsForDate(iso, state);
   const rhythm = getRhythmForDate(iso, state.settings);
   const log = getDayLog(state, iso);
+  const { upcoming, overdue } = getUpcomingAndOverdueEvents(iso, state, 14);
 
   document.getElementById('day-dialog-eyebrow').textContent = `${q.name} • ${q.push}`;
   document.getElementById('day-dialog-title').textContent = formatFullDate(iso);
 
-  // Find which week index this day belongs to (for quick jump to Sunday Review)
+  // Find which week this day belongs to for Weekly Remaining Quotas & Sunday Review link
   const matchingWeek = allWeeks.find((w) => w.days.includes(iso));
+  const weekStats = matchingWeek ? computeWeekStats(matchingWeek, state) : null;
+  const s = state.settings;
+  const milesTarget = pd.year < 2027 || pd.month === 1 ? 7 : s.weeklyMilesTarget;
+  const isJobSprint = pd.year === 2027 && pd.month >= 2 && pd.month <= 5;
 
-  const eventsSectionHtml =
+  // Check how many items are completed today
+  const isRhythmItemDone = (item) => {
+    if (item.syncField && log[item.syncField]) return true;
+    return Boolean(log.completedItems?.[item.id]);
+  };
+  const deadlinesRemaining = events.filter((ev) => ev.source !== 'birthday' && !state.completedMilestones[ev.id]).length;
+  const rhythmDoneCount = rhythm.filter(isRhythmItemDone).length;
+
+  // 1. Today at a Glance summary banner + Weekly Quotas remaining
+  const quotaPills = weekStats
+    ? [
+        {
+          label: 'Miles',
+          text: `${weekStats.miles}/${milesTarget}+`,
+          done: weekStats.miles >= milesTarget,
+          color: 'var(--cat-fitness)',
+        },
+        {
+          label: 'Gym',
+          text: `${weekStats.gymDays}/${s.weeklyGymFloor}`,
+          done: weekStats.gymDays >= s.weeklyGymFloor,
+          color: 'var(--cat-fitness)',
+        },
+        {
+          label: s.wakeTime,
+          text: `${weekStats.wakeDays}/${s.weeklyWakeTarget}`,
+          done: weekStats.wakeDays >= s.weeklyWakeTarget,
+          color: 'var(--cat-fitness)',
+        },
+        {
+          label: 'Calls',
+          text: `${weekStats.calls}/2`,
+          done: weekStats.calls >= 2,
+          color: 'var(--cat-relationships)',
+        },
+        ...(isJobSprint
+          ? [
+              {
+                label: 'Apps/Convos',
+                text: `${weekStats.apps}/5 · ${weekStats.convos}/5`,
+                done: weekStats.apps >= 5 && weekStats.convos >= 5,
+                color: 'var(--cat-job)',
+              },
+            ]
+          : []),
+      ]
+    : [];
+
+  const summaryBannerHtml = `
+    <div class="due-banner ${deadlinesRemaining > 0 ? 'has-due' : ''}">
+      <div class="due-banner-top">
+        <div>
+          <p class="due-banner-headline">
+            ${
+              events.length > 0
+                ? `${events.length} ${events.length === 1 ? 'deadline/event' : 'deadlines & events'} due today`
+                : 'No hard deadlines due today'
+            }
+          </p>
+          <p class="due-banner-sub">
+            ${rhythmDoneCount}/${rhythm.length} scheduled ${FULL_WEEKDAY_NAMES[pd.dayOfWeek]} tasks checked off${
+              upcoming.length > 0 ? ` · ${upcoming.length} coming up in the next 14 days` : ''
+            }
+          </p>
+        </div>
+        ${
+          deadlinesRemaining > 0
+            ? `<span class="due-count-badge">${deadlinesRemaining} DUE TODAY</span>`
+            : `<span class="due-count-badge is-clear">${events.length > 0 ? 'ALL CLEAR ✓' : 'RHYTHM DAY'}</span>`
+        }
+      </div>
+      ${
+        quotaPills.length > 0
+          ? `<div class="weekly-quota-strip" aria-label="This week's progress toward targets">
+              <span class="quota-strip-label">This week:</span>
+              ${quotaPills
+                .map(
+                  (p) =>
+                    `<span class="quota-pill ${p.done ? 'is-met' : ''}" style="--q-dot: ${p.color}">${esc(p.label)}: <strong>${esc(p.text)}</strong>${p.done ? ' ✓' : ''}</span>`
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+    </div>
+  `;
+
+  // 2. Due Today (Exact Deadlines, Milestones & Birthdays)
+  const dueTodayHtml =
     events.length > 0
       ? `<div class="day-section">
-          <h2>Deadlines, Milestones &amp; Birthdays</h2>
-          <ul class="milestone-list">
+          <div class="section-heading-row">
+            <h2>Due Today (${events.length})</h2>
+            <span class="mini-month-badge">${events.filter((e) => state.completedMilestones[e.id]).length}/${events.length} done</span>
+          </div>
+          <ul class="due-list">
             ${events
               .map((ev) => {
                 const done = Boolean(state.completedMilestones[ev.id]);
+                const catLabel = CATEGORIES[ev.category]?.short || 'Goal';
+                const badgeText =
+                  ev.source === 'birthday'
+                    ? 'BIRTHDAY'
+                    : ev.critical
+                      ? 'KEY DEADLINE'
+                      : ev.source === 'custom'
+                        ? 'CUSTOM'
+                        : 'MILESTONE';
+                const showVoloLinks = ev.id === 'jan15-football-reg' || ev.id === 'jan21-volo-closes';
                 return `
-                  <li class="milestone-row" style="--item-color: ${catColor(ev.category)}">
+                  <li class="due-card ${done ? 'is-done' : ''} ${ev.critical ? 'is-critical' : ''}" style="--item-color: ${catColor(ev.category)}">
                     ${
                       ev.source !== 'birthday'
-                        ? `<input type="checkbox" data-day-toggle-milestone="${esc(ev.id)}" ${done ? 'checked' : ''} aria-label="Complete ${esc(ev.title)}">`
-                        : ''
+                        ? `<input type="checkbox" class="due-checkbox" data-day-toggle-milestone="${esc(ev.id)}" ${done ? 'checked' : ''} aria-label="Complete ${esc(ev.title)}">`
+                        : `<span class="due-icon" aria-hidden="true">🎂</span>`
                     }
-                    <div class="milestone-content">
-                      <strong class="${done ? 'is-done' : ''}">${ev.critical ? '★ ' : ''}${esc(ev.title)}</strong>
-                      ${ev.detail ? `<p class="milestone-meta">${esc(ev.detail)}</p>` : ''}
+                    <div class="due-card-body">
+                      <div class="due-card-meta">
+                        <span class="due-type-badge">${badgeText}</span>
+                        <span class="due-cat-tag">${esc(catLabel)}</span>
+                        ${
+                          ev.source === 'custom'
+                            ? `<button type="button" class="text-btn" style="margin-inline-start: auto; color: var(--cat-relationships); font-size: 0.75rem;" data-delete-custom="${esc(ev.id)}" aria-label="Delete custom event">Delete</button>`
+                            : ''
+                        }
+                      </div>
+                      <p class="due-card-title">${esc(ev.title)}</p>
+                      ${ev.detail ? `<p class="due-card-detail">${esc(ev.detail)}</p>` : ''}
+                      ${
+                        showVoloLinks
+                          ? `<div class="due-inline-links">
+                              ${LEAGUE_LINKS.map(
+                                (l) => `<a href="${l.url}" target="_blank" rel="noopener noreferrer">${esc(l.title)} &nearr;</a>`
+                              ).join('')}
+                            </div>`
+                          : ''
+                      }
                     </div>
-                    ${
-                      ev.source === 'custom'
-                        ? `<button type="button" class="text-btn" style="color: var(--cat-relationships);" data-delete-custom="${esc(ev.id)}" aria-label="Delete custom event">Delete</button>`
-                        : ''
-                    }
                   </li>`;
               })
               .join('')}
@@ -1192,66 +1314,122 @@ function renderDayDialogContent(iso) {
         </div>`
       : '';
 
+  // 3. Today's Scheduled Tasks (Actionable Rhythm Checklist with exact instructions)
   const rhythmChecklistHtml = rhythm
     .map((item) => {
-      const checked = Boolean(log.completedItems?.[item.id]);
+      const checked = isRhythmItemDone(item);
+      const catLabel = CATEGORIES[item.category]?.short || 'Goal';
       return `
-        <li class="check-item ${checked ? 'is-done' : ''}" style="border-inline-start: 3px solid ${catColor(item.category)};">
-          <input type="checkbox" id="dr-${item.id}" data-day-rhythm="${item.id}" ${checked ? 'checked' : ''}>
-          <label for="dr-${item.id}">${esc(item.label)}</label>
+        <li class="task-item ${checked ? 'is-done' : ''}" style="--item-color: ${catColor(item.category)}">
+          <input type="checkbox" id="dr-${item.id}" data-day-rhythm="${item.id}" data-sync-field="${item.syncField || ''}" ${checked ? 'checked' : ''}>
+          <label for="dr-${item.id}" class="task-item-content">
+            <span class="task-item-head">
+              <span class="task-item-title">${esc(item.label)}</span>
+              <span class="due-cat-tag">${esc(catLabel)}</span>
+            </span>
+            ${item.detail ? `<span class="task-item-detail">${esc(item.detail)}</span>` : ''}
+          </label>
         </li>`;
     })
     .join('');
 
+  // 4. Upcoming (Next 14 Days) & Open from Earlier
+  const upcomingSectionHtml =
+    upcoming.length > 0 || overdue.length > 0
+      ? `<div class="day-section">
+          ${
+            overdue.length > 0
+              ? `<div class="section-heading-row">
+                  <h2 style="color: var(--cat-relationships);">Still Open from Earlier (${overdue.length})</h2>
+                </div>
+                <ul class="upcoming-list" style="margin-block-end: ${upcoming.length > 0 ? '0.85rem' : '0'};">
+                  ${overdue
+                    .slice(0, 4)
+                    .map(
+                      (ev) => `
+                    <li class="upcoming-row is-overdue" style="--item-color: ${catColor(ev.category)}">
+                      <input type="checkbox" data-day-toggle-milestone="${esc(ev.id)}" aria-label="Mark ${esc(ev.title)} done">
+                      <button type="button" class="upcoming-link" data-jump-day="${ev.date}">
+                        <span class="upcoming-title">${ev.critical ? '★ ' : ''}${esc(ev.title)}</span>
+                      </button>
+                      <span class="countdown-badge is-overdue">${ev.diffDays}d ago · ${formatShortDate(ev.date)}</span>
+                    </li>`
+                    )
+                    .join('')}
+                  ${
+                    overdue.length > 4
+                      ? `<li class="milestone-meta" style="padding-inline-start: 0.25rem;">+${overdue.length - 4} more open items from the past 21 days (see Year view timeline)</li>`
+                      : ''
+                  }
+                </ul>`
+              : ''
+          }
+          ${
+            upcoming.length > 0
+              ? `<div class="section-heading-row">
+                  <h2>Coming Up Next (14 Days)</h2>
+                  <span class="mini-month-badge">${upcoming.length} upcoming</span>
+                </div>
+                <ul class="upcoming-list">
+                  ${upcoming
+                    .slice(0, 6)
+                    .map(
+                      (ev) => `
+                    <li class="upcoming-row ${ev.isDone ? 'is-done' : ''}" style="--item-color: ${catColor(ev.category)}">
+                      ${
+                        ev.source !== 'birthday'
+                          ? `<input type="checkbox" data-day-toggle-milestone="${esc(ev.id)}" ${ev.isDone ? 'checked' : ''} aria-label="Mark ${esc(ev.title)} done">`
+                          : `<span aria-hidden="true">🎂</span>`
+                      }
+                      <button type="button" class="upcoming-link" data-jump-day="${ev.date}">
+                        <span class="upcoming-title">${ev.critical ? '★ ' : ''}${esc(ev.title)}</span>
+                      </button>
+                      <span class="countdown-badge ${ev.diffDays <= 3 ? 'is-soon' : ''}">
+                        ${ev.diffDays === 1 ? 'Tomorrow' : `In ${ev.diffDays}d`} · ${formatShortDate(ev.date)}
+                      </span>
+                    </li>`
+                    )
+                    .join('')}
+                  ${
+                    upcoming.length > 6
+                      ? `<li class="milestone-meta" style="padding-inline-start: 0.25rem;">+${upcoming.length - 6} more upcoming in the next 14 days</li>`
+                      : ''
+                  }
+                </ul>`
+              : ''
+          }
+        </div>`
+      : '';
+
+  // 5. Extra Habits (only show those not already checked directly via today's scheduled rhythm, or keep compact secondary check-ins)
+  const scheduledSyncFields = new Set(rhythm.map((r) => r.syncField).filter(Boolean));
+  const extraHabits = [
+    { field: 'bed1030', label: `In bed by ${s.bedTime} (phone away)`, color: 'var(--cat-fitness)' },
+    { field: 'gym', label: 'Bonus Gym Session', color: 'var(--cat-fitness)' },
+    { field: 'dateOrFamily', label: 'Date / Family Time', color: 'var(--cat-relationships)' },
+    { field: 'kindAct', label: 'Deliberate Kind Act', color: 'var(--cat-character)' },
+    { field: 'chess', label: 'Rated Chess Game', color: 'var(--cat-leagues)' },
+    { field: 'league', label: 'League Night', color: 'var(--cat-leagues)' },
+    { field: 'rest', label: 'Rest Evening', color: 'var(--cat-life)' },
+  ].filter((h) => !scheduledSyncFields.has(h.field));
+
   const body = document.getElementById('day-dialog-body');
   body.innerHTML = `
-    ${eventsSectionHtml}
+    ${summaryBannerHtml}
+    ${dueTodayHtml}
 
     <div class="day-section">
-      <h2>Scheduled Rhythm for ${FULL_WEEKDAY_NAMES[pd.dayOfWeek]}</h2>
-      <ul class="checklist">${rhythmChecklistHtml}</ul>
-    </div>
-
-    <div class="day-section">
-      <h2>Daily Habit Check-In</h2>
-      <div class="habit-pill-grid">
-        <label class="habit-toggle-card" style="--h-color: var(--cat-fitness)">
-          <input type="checkbox" data-day-bool="wake630" ${log.wake630 ? 'checked' : ''}>
-          <span>Woke at ${esc(state.settings.wakeTime)}</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-fitness)">
-          <input type="checkbox" data-day-bool="bed1030" ${log.bed1030 ? 'checked' : ''}>
-          <span>In bed ${esc(state.settings.bedTime)}</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-fitness)">
-          <input type="checkbox" data-day-bool="gym" ${log.gym ? 'checked' : ''}>
-          <span>Gym Session</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-relationships)">
-          <input type="checkbox" data-day-bool="dateOrFamily" ${log.dateOrFamily ? 'checked' : ''}>
-          <span>Date / Family Time</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-character)">
-          <input type="checkbox" data-day-bool="kindAct" ${log.kindAct ? 'checked' : ''}>
-          <span>Deliberate Kind Act</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-leagues)">
-          <input type="checkbox" data-day-bool="chess" ${log.chess ? 'checked' : ''}>
-          <span>Rated Chess Game</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-leagues)">
-          <input type="checkbox" data-day-bool="league" ${log.league ? 'checked' : ''}>
-          <span>League Night</span>
-        </label>
-        <label class="habit-toggle-card" style="--h-color: var(--cat-life)">
-          <input type="checkbox" data-day-bool="rest" ${log.rest ? 'checked' : ''}>
-          <span>Rest Evening</span>
-        </label>
+      <div class="section-heading-row">
+        <h2>Today’s Scheduled Tasks (${FULL_WEEKDAY_NAMES[pd.dayOfWeek]})</h2>
+        <span class="mini-month-badge">${rhythmDoneCount}/${rhythm.length}</span>
       </div>
+      <ul class="task-list">${rhythmChecklistHtml}</ul>
     </div>
 
+    ${upcomingSectionHtml}
+
     <div class="day-section">
-      <h2>Daily Numbers</h2>
+      <h2>Log Today’s Numbers</h2>
       <div class="form-row">
         <div class="field">
           <label for="dl-miles">Miles Run</label>
@@ -1274,6 +1452,21 @@ function renderDayDialogContent(iso) {
           <input type="number" id="dl-profit" step="10" value="${log.sideProfit || ''}" placeholder="0" data-day-num="sideProfit">
         </div>
       </div>
+
+      <details class="plan-details" style="margin-block-start: 0.4rem;">
+        <summary>Additional Habits Logged Today (Bedtime &amp; Off-Schedule Wins)</summary>
+        <div class="habit-pill-grid">
+          ${extraHabits
+            .map(
+              (h) => `
+            <label class="habit-toggle-card" style="--h-color: ${h.color}">
+              <input type="checkbox" data-day-bool="${h.field}" ${log[h.field] ? 'checked' : ''}>
+              <span>${esc(h.label)}</span>
+            </label>`
+            )
+            .join('')}
+        </div>
+      </details>
     </div>
 
     <div class="day-section">
@@ -1769,12 +1962,9 @@ function wireEvents() {
     if (t.dataset.dayRhythm) {
       if (!log.completedItems) log.completedItems = {};
       log.completedItems[t.dataset.dayRhythm] = t.checked;
-      // Sync smart habit shortcuts when checking rhythm items
-      if (t.dataset.dayRhythm === 'wake-630') log.wake630 = t.checked;
-      if (t.dataset.dayRhythm.startsWith('gym-')) log.gym = t.checked;
-      if (t.dataset.dayRhythm === 'chess-sun') log.chess = t.checked;
-      if (t.dataset.dayRhythm === 'league-night') log.league = t.checked;
-      if (t.dataset.dayRhythm.startsWith('rest-')) log.rest = t.checked;
+      if (t.dataset.syncField) {
+        log[t.dataset.syncField] = t.checked;
+      }
       commit();
       renderDayDialogContent(ui.openDayIso);
       return;
@@ -1783,12 +1973,14 @@ function wireEvents() {
     if (t.dataset.dayBool) {
       log[t.dataset.dayBool] = t.checked;
       commit();
+      renderDayDialogContent(ui.openDayIso);
       return;
     }
 
     if (t.dataset.dayNum) {
       log[t.dataset.dayNum] = Number(t.value) || 0;
       commit();
+      renderDayDialogContent(ui.openDayIso);
       return;
     }
   });
@@ -1804,6 +1996,12 @@ function wireEvents() {
   });
 
   dayDialog.addEventListener('click', (e) => {
+    const jumpDayBtn = e.target.closest('[data-jump-day]');
+    if (jumpDayBtn) {
+      openDayDialog(jumpDayBtn.dataset.jumpDay);
+      return;
+    }
+
     const addBtn = e.target.closest('[data-add-for-date]');
     if (addBtn) {
       const targetDate = addBtn.dataset.addForDate;
