@@ -39,12 +39,29 @@ import {
   getUpcomingAndOverdueEvents,
   isPlaybookTaskDone,
 } from './calendar.js';
+import {
+  APPS_SCRIPT_SNIPPET,
+  fetchLiveFinancials,
+  renderFinancialsView,
+  saveAppsScriptUrl,
+  savePasscode,
+} from './financials-view.js';
+import { formatCurrency, formatSignedCurrency } from './financials-parser.js';
 
 // App runtime state
 let state = null;
 let allWeeks = [];
+const financialsState = {
+  status: 'idle', // 'idle' | 'loading' | 'ok' | 'auth_required' | 'passcode_required' | 'error'
+  source: null,
+  sourceLabel: '',
+  sheetUrl: '',
+  fetchedAt: null,
+  message: '',
+  parsed: null,
+};
 const ui = {
-  view: 'month', // 'month' | 'year' | 'week' | 'goals'
+  view: 'home', // 'home' | 'month' | 'year' | 'week' | 'goals' | 'financials'
   year: 2027,
   month: 1, // 1..12 (all of 2027)
   weekIndex: 0, // 0..52 (Weeks 1–53 of 2027)
@@ -192,7 +209,7 @@ function renderControlStrip() {
   const subnav = document.getElementById('view-subnav');
   const filters = document.getElementById('category-filters');
 
-  if (ui.view === 'week' || ui.view === 'goals') {
+  if (ui.view === 'home' || ui.view === 'week' || ui.view === 'goals' || ui.view === 'financials') {
     strip.hidden = true;
     return;
   }
@@ -269,6 +286,281 @@ function renderControlStrip() {
       </button>`
     )
     .join('');
+}
+
+// ==========================================================================
+// View 0: Home — 2027 Executive Summary & Highest Priorities
+// ==========================================================================
+
+function renderHomeView() {
+  const today = getTodayPlainDate();
+  const focusIso = today.year === 2027 ? today.toString() : '2027-01-01';
+  const currentQ = getQuarterForDate(focusIso);
+  const progress = computeGoalProgressSummary(state);
+  const t = computeYearTelemetry(state);
+  const s = state.settings;
+  const activeWeek = allWeeks[ui.weekIndex] || allWeeks[0];
+  const weekStats = activeWeek ? computeWeekStats(activeWeek, state) : null;
+  const milesTarget = activeWeek && activeWeek.startIso.startsWith('2027-01') ? 7 : s.weeklyMilesTarget;
+
+  // Helper to find the next incomplete task in a playbook section
+  const nextTaskFor = (sectionId) => {
+    const sec = PLAYBOOK_SECTIONS.find((x) => x.id === sectionId);
+    if (!sec) return null;
+    return sec.tasks.find((task) => !isPlaybookTaskDone(state, task)) || null;
+  };
+
+  const ss = progress.sectionStats;
+  const trustNext = nextTaskFor('trust');
+  const jobNext = nextTaskFor('job');
+  const sideNext = nextTaskFor('sidebiz');
+
+  const topPriorities = [
+    {
+      rank: '01',
+      title: 'Finalize Rio Rico & Nogales House Trust',
+      quarter: 'Q1 Priority · Due Mar 31',
+      category: 'trust',
+      pct: ss.trust.pct,
+      metric: `${ss.trust.done}/${ss.trust.total} steps`,
+      summary: 'Hire AZ estate attorney, sign & notarize trust/will/POA, and record deeds with Santa Cruz County Recorder + update insurance.',
+      nextStep: trustNext ? `Next (${formatShortDate(trustNext.due)}): ${trustNext.text}` : 'All Trust milestones complete!',
+      actionDate: trustNext ? trustNext.due : '2027-03-31',
+      cardId: 'goal-card-trust',
+    },
+    {
+      rank: '02',
+      title: 'Secure a $200k Job Offer',
+      quarter: 'Q2 Priority · Due Jun 30',
+      category: 'job',
+      pct: ss.job.pct,
+      metric: `${ss.job.done}/${ss.job.total} steps · ${t.totalApps} apps`,
+      summary: 'Define $200k target by Jan 10, finish resume & 30 companies by Jan 31, run Feb–May sprint (5 tailored apps + 5 convos/wk), Apr 1 checkpoint.',
+      nextStep: jobNext ? `Next (${formatShortDate(jobNext.due)}): ${jobNext.text}` : 'Signed $200k offer achieved!',
+      actionDate: jobNext ? jobNext.due : '2027-06-30',
+      cardId: 'goal-card-job',
+    },
+    {
+      rank: '03',
+      title: 'Build $5,000/mo Side Business (Net Profit)',
+      quarter: 'Q3 $2k/mo · Q4 $5k/mo by Dec 31',
+      category: 'sidebiz',
+      pct: progress.tracks.find((x) => x.id === 'sidebiz')?.pct || 0,
+      metric: `$${t.peakSideProfit.toLocaleString()}/$5,000 · ${ss.sidebiz.done}/${ss.sidebiz.total} steps`,
+      summary: 'Run ONE business until it works. 3 skill-based ideas + 10 customer convos by Feb 15, pick 1 by Mar 31, first sale by Jun 30.',
+      nextStep: sideNext ? `Next (${formatShortDate(sideNext.due)}): ${sideNext.text}` : '$5,000/mo profit target reached!',
+      actionDate: sideNext ? sideNext.due : '2027-12-31',
+      cardId: 'goal-card-sidebiz',
+    },
+    {
+      rank: '04',
+      title: 'Daily Engine: Fitness, 6:30 AM & Better Man',
+      quarter: 'Year-Round Foundation',
+      category: 'fitness',
+      pct: Math.round(
+        ((progress.tracks.find((x) => x.id === 'running')?.pct || 0) +
+          (progress.tracks.find((x) => x.id === 'gym')?.pct || 0) +
+          (progress.tracks.find((x) => x.id === 'wakeup')?.pct || 0)) /
+          3
+      ),
+      metric: `${t.totalMiles} mi · ${t.totalGym} gym · ${t.totalWake} wake-ups`,
+      summary: 'Run 8+ mi/wk (Feb 1+), Gym 3–5×/wk (Mon/Wed/Fri floor), bed 10:30 PM / wake 6:30 AM (5/7 days), score 4 character traits 1–5 every Sunday.',
+      nextStep: `Character Avg: ${t.avgCharacter}/5 across ${t.reviewsLogged} Sunday reviews · Fall 10K target`,
+      actionDate: '2027-01-10',
+      cardId: 'goal-card-fitness',
+    },
+    {
+      rank: '05',
+      title: 'Close Relationships & Two Leagues',
+      quarter: 'Weekly Rhythm + Jan Sign-Ups',
+      category: 'relationships',
+      pct: Math.round(
+        ((progress.tracks.find((x) => x.id === 'relationships')?.pct || 0) +
+          (progress.tracks.find((x) => x.id === 'leagues')?.pct || 0)) /
+          2
+      ),
+      metric: `${state.innerCircle.length}/15 inner circle · ${ss.leagues.done}/${ss.leagues.total} leagues`,
+      summary: 'List 15 close people & birthdays (Jan 10), call 2 close people + 1 date/family weekly, register for Volo Flag Football (Jan 15) & Chess league (Jan 31).',
+      nextStep: 'Weekly: 2 calls, 1 date/family time, 1 rated chess game, 1 flag football game + 1 rest evening.',
+      actionDate: '2027-01-15',
+      cardId: 'goal-card-relationships',
+    },
+  ];
+
+  // Next 6 incomplete upcoming milestones from focusIso onward
+  const upcomingDeadlines = [...PLAN_MILESTONES, ...(state.customEvents || [])]
+    .filter((m) => m.date >= focusIso && !state.completedMilestones[m.id])
+    .sort((a, b) => a.date.localeCompare(b.date) || Number(b.critical) - Number(a.critical))
+    .slice(0, 6);
+
+  // Financials teaser block
+  let finTeaserHtml = '';
+  if (financialsState.status === 'ok' && financialsState.parsed) {
+    const { netWorth: nw, mom } = financialsState.parsed;
+    const totalNw = nw.totalNetWorth ?? mom.latestCompleted?.netWorth ?? 0;
+    const latestDelta = mom.latestCompleted?.delta ?? null;
+    const totalEq = mom.latestEquity?.realEstate?.totalEquity ?? null;
+    finTeaserHtml = `
+      <div class="home-fin-stats">
+        <div>
+          <span class="kpi-label">Live Net Worth</span>
+          <div class="kpi-value" style="--kpi-color: var(--cat-fitness)">${formatCurrency(totalNw)}</div>
+          ${latestDelta !== null ? `<span class="kpi-sub">MoM: <strong>${formatSignedCurrency(latestDelta)}</strong></span>` : ''}
+        </div>
+        <div>
+          <span class="kpi-label">Real Estate Equity</span>
+          <div class="kpi-value" style="--kpi-color: var(--cat-trust)">${formatCurrency(totalEq)}</div>
+          <span class="kpi-sub">Liquid Cash: ${formatCurrency(nw.liquidCash)}</span>
+        </div>
+      </div>
+    `;
+  } else {
+    finTeaserHtml = `
+      <p class="goal-summary">Live-synced to your <strong>My Financials</strong> Google Sheet (Net Worth, MoM Trajectory, Real Estate Equity, Lending &amp; 2028 Target).</p>
+    `;
+  }
+
+  return `
+    <!-- Hero Executive Banner -->
+    <section class="home-hero" aria-label="2027 Plan executive overview">
+      <div class="home-hero-main">
+        <span class="quarter-pill" style="--q-color: ${catColor(currentQ.accent)}">
+          <strong>Active Focus · ${esc(currentQ.name)}:</strong> ${esc(currentQ.push)}
+        </span>
+        <h2 class="home-hero-title">2027 Plan — Executive Summary</h2>
+        <p class="home-hero-sub">
+          Nine goals, four quarters, one disciplined rhythm. Done by end of ${esc(currentQ.id)}: <strong>${esc(currentQ.doneBy)}</strong>.
+        </p>
+        <div class="home-hero-actions">
+          <button type="button" class="btn btn-primary" data-open-day="${focusIso}">
+            Open ${focusIso === '2027-01-01' ? 'Jan 1 Kickoff' : 'Today'}
+          </button>
+          <button type="button" class="btn btn-subtle" data-go-view="month">Month Calendar</button>
+          <button type="button" class="btn btn-subtle" data-go-view="week">Sunday Review</button>
+          <button type="button" class="btn btn-subtle" data-go-view="goals">All Progress Bars</button>
+          <button type="button" class="btn btn-subtle" data-go-view="financials">Live Financials</button>
+        </div>
+      </div>
+
+      <div class="home-hero-meter">
+        <div class="progress-hero-pct mono">${progress.playbookPct}%</div>
+        <div class="progress-hero-label">${progress.playbookDone}/${progress.playbookTotal} Core Tasks &middot; ${progress.milestonesDone}/${progress.milestonesTotal} Milestones</div>
+        <div class="progress-track progress-track-lg" style="inline-size: 100%; margin-block-start: 0.45rem;">
+          <div class="progress-fill progress-fill-gradient" style="--pct: ${progress.playbookPct}%"></div>
+        </div>
+        <span class="milestone-meta" style="margin-block-start: 0.25rem;">Updates live as you check off days &amp; deadlines</span>
+      </div>
+    </section>
+
+    <!-- Highest Priorities for 2027 -->
+    <section aria-label="Highest priorities for 2027">
+      <div class="section-heading-row" style="margin-block-end: 0.7rem;">
+        <h2 style="font-size: 1.05rem; font-weight: 800;">Highest Priorities for 2027</h2>
+        <button type="button" class="text-btn" data-go-view="goals">View all 11 progress bars &rarr;</button>
+      </div>
+      <div class="priorities-grid">
+        ${topPriorities
+          .map(
+            (p) => `
+          <article class="priority-card" style="--p-color: ${catColor(p.category)}">
+            <div class="priority-card-top">
+              <span class="priority-rank mono">#${p.rank}</span>
+              <span class="due-cat-tag" style="--item-color: ${catColor(p.category)}">${esc(p.quarter)}</span>
+            </div>
+            <h3 class="priority-title">${esc(p.title)}</h3>
+            <p class="priority-summary">${esc(p.summary)}</p>
+            <div class="card-progress-block">
+              <div class="card-progress-meta">
+                <span>${esc(p.metric)}</span>
+                <strong class="mono">${p.pct}%</strong>
+              </div>
+              <div class="progress-track progress-track-md">
+                <div class="progress-fill" style="--q-color: ${catColor(p.category)}; --pct: ${p.pct}%"></div>
+              </div>
+            </div>
+            <div class="priority-footer">
+              <span class="priority-next">${esc(p.nextStep)}</span>
+              <button type="button" class="text-btn" data-open-day="${p.actionDate}" style="white-space: nowrap; font-size: 0.76rem;">Open Date &rarr;</button>
+            </div>
+          </article>`
+          )
+          .join('')}
+      </div>
+    </section>
+
+    <!-- 2-Column Executive Pulse -->
+    <div class="home-pulse-grid">
+      <!-- Upcoming Critical Deadlines -->
+      <section class="panel-card">
+        <div class="panel-title">
+          <h3>Next Critical Deadlines</h3>
+          <button type="button" class="text-btn" data-go-view="year" style="font-size: 0.78rem;">Full 2027 Timeline &rarr;</button>
+        </div>
+        <ul class="milestone-list">
+          ${upcomingDeadlines
+            .map(
+              (ev) => `
+            <li class="milestone-row" style="--item-color: ${catColor(ev.category)}">
+              <input type="checkbox" data-toggle-milestone="${esc(ev.id)}" aria-label="Mark ${esc(ev.title)} complete">
+              <div class="milestone-content">
+                <button type="button" class="milestone-date-link" data-open-day="${ev.date}">
+                  ${ev.critical ? '★ ' : ''}${esc(ev.title)}
+                </button>
+                <div class="milestone-meta">
+                  <span class="mono">${formatShortDate(ev.date)}</span> &middot; ${esc(CATEGORIES[ev.category]?.short || 'Goal')} &middot; ${esc(ev.detail || '')}
+                </div>
+              </div>
+            </li>`
+            )
+            .join('')}
+        </ul>
+      </section>
+
+      <!-- Right Column: Financials Snapshot + Weekly Quotas + Quarterly Order -->
+      <div class="side-panel">
+        <section class="panel-card">
+          <div class="panel-title">
+            <h3>Live Financials</h3>
+            <button type="button" class="text-btn" data-go-view="financials" style="font-size: 0.78rem;">Open Financials &rarr;</button>
+          </div>
+          ${finTeaserHtml}
+        </section>
+
+        ${
+          weekStats
+            ? `<section class="panel-card">
+                <div class="panel-title">
+                  <h3>${esc(activeWeek.label)} Quotas</h3>
+                  <button type="button" class="text-btn" data-go-view="week" style="font-size: 0.78rem;">Sunday Review &rarr;</button>
+                </div>
+                <div class="weekly-quota-strip" style="border-block-start: none; padding-block-start: 0;">
+                  <span class="quota-pill ${weekStats.miles >= milesTarget ? 'is-met' : ''}">Miles: <strong>${weekStats.miles}/${milesTarget}+</strong></span>
+                  <span class="quota-pill ${weekStats.gymDays >= s.weeklyGymFloor ? 'is-met' : ''}">Gym: <strong>${weekStats.gymDays}/${s.weeklyGymFloor}</strong></span>
+                  <span class="quota-pill ${weekStats.wakeDays >= s.weeklyWakeTarget ? 'is-met' : ''}">${esc(s.wakeTime)}: <strong>${weekStats.wakeDays}/${s.weeklyWakeTarget}</strong></span>
+                  <span class="quota-pill ${weekStats.calls >= 2 ? 'is-met' : ''}">Calls: <strong>${weekStats.calls}/2</strong></span>
+                </div>
+              </section>`
+            : ''
+        }
+
+        <section class="panel-card">
+          <div class="panel-title">
+            <h3>4-Quarter Attack Plan</h3>
+          </div>
+          <div class="home-quarters-list">
+            ${QUARTERS.map(
+              (q) => `
+              <div class="home-q-row" style="--q-color: ${catColor(q.accent)}">
+                <strong>${esc(q.name)}</strong>
+                <span class="home-q-push">${esc(q.push)}</span>
+                <span class="milestone-meta">Done: ${esc(q.doneBy)}</span>
+              </div>`
+            ).join('')}
+          </div>
+        </section>
+      </div>
+    </div>
+  `;
 }
 
 // ==========================================================================
@@ -1683,6 +1975,27 @@ function renderSettingsContent() {
 // Main Render Loop
 // ==========================================================================
 
+async function loadFinancials(force = false) {
+  if (!force && (financialsState.status === 'loading' || financialsState.status === 'ok')) {
+    return;
+  }
+  financialsState.status = 'loading';
+  if (ui.view === 'financials') render();
+  const result = await fetchLiveFinancials();
+  Object.assign(financialsState, {
+    status: result.status,
+    source: result.source || null,
+    sourceLabel: result.sourceLabel || '',
+    sheetUrl: result.sheetUrl || '',
+    fetchedAt: result.fetchedAt || null,
+    message: result.message || '',
+    parsed: result.parsed || null,
+  });
+  if (ui.view === 'financials' || ui.view === 'home') {
+    render();
+  }
+}
+
 function render() {
   // Update nav tabs active state
   for (const tab of document.querySelectorAll('.nav-tab')) {
@@ -1695,7 +2008,9 @@ function render() {
   renderControlStrip();
 
   const root = document.getElementById('view-root');
-  if (ui.view === 'month') {
+  if (ui.view === 'home') {
+    root.innerHTML = renderHomeView();
+  } else if (ui.view === 'month') {
     root.innerHTML = renderMonthView();
   } else if (ui.view === 'year') {
     root.innerHTML = renderYearView();
@@ -1703,6 +2018,8 @@ function render() {
     root.innerHTML = renderWeekView();
   } else if (ui.view === 'goals') {
     root.innerHTML = renderGoalsView();
+  } else if (ui.view === 'financials') {
+    root.innerHTML = renderFinancialsView(financialsState);
   }
 }
 
@@ -1815,6 +2132,9 @@ function wireEvents() {
     if (!tab) return;
     ui.view = tab.dataset.view;
     render();
+    if (ui.view === 'financials') {
+      loadFinancials(financialsState.status !== 'ok');
+    }
   });
 
   // Header & Footer buttons
@@ -1855,6 +2175,33 @@ function wireEvents() {
   // Main view delegation (click)
   const viewRoot = document.getElementById('view-root');
   viewRoot.addEventListener('click', (e) => {
+    // Quick view switchers from Home summary page
+    const goViewBtn = e.target.closest('[data-go-view]');
+    if (goViewBtn) {
+      ui.view = goViewBtn.dataset.goView;
+      render();
+      if (ui.view === 'financials') {
+        loadFinancials(financialsState.status !== 'ok');
+      }
+      return;
+    }
+
+    // Refresh Live Financials
+    if (e.target.closest('#btn-refresh-financials')) {
+      loadFinancials(true);
+      showToast('Refreshing live Google Sheet...');
+      return;
+    }
+
+    // Copy Google Apps Script snippet
+    if (e.target.closest('#btn-copy-apps-script')) {
+      navigator.clipboard
+        ?.writeText(APPS_SCRIPT_SNIPPET)
+        .then(() => showToast('Apps Script copied to clipboard!'))
+        .catch(() => showToast('Select & copy the Apps Script code block above'));
+      return;
+    }
+
     // Scroll smoothly to goal card when clicking a progress bar row
     const scrollCardBtn = e.target.closest('[data-scroll-card]');
     if (scrollCardBtn) {
@@ -2031,8 +2378,25 @@ function wireEvents() {
     }
   });
 
-  // Add inner circle person form submit
+  // Form submits inside views (Inner Circle, Financials Apps Script URL & Passcode)
   viewRoot.addEventListener('submit', (e) => {
+    if (e.target.id === 'fin-apps-script-form') {
+      e.preventDefault();
+      const input = document.getElementById('fin-apps-script-input');
+      saveAppsScriptUrl(input ? input.value : '');
+      loadFinancials(true);
+      showToast('Connecting to Google Apps Script feed...');
+      return;
+    }
+
+    if (e.target.id === 'fin-passcode-form') {
+      e.preventDefault();
+      const input = document.getElementById('fin-passcode-input');
+      savePasscode(input ? input.value : '');
+      loadFinancials(true);
+      return;
+    }
+
     if (e.target.id !== 'add-person-form') return;
     e.preventDefault();
     const name = document.getElementById('person-name').value.trim();
@@ -2284,6 +2648,8 @@ async function initializeApp() {
   installDialogFallbacks();
   wireEvents();
   render();
+  // Silently pre-fetch live financials in background for Home teaser & Financials tab
+  loadFinancials(false);
 }
 
 (async () => {

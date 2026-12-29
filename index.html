@@ -34,7 +34,11 @@
       </div>
 
       <nav class="primary-nav" aria-label="Calendar views">
-        <button type="button" class="nav-tab is-active" data-view="month" aria-pressed="true">
+        <button type="button" class="nav-tab is-active" data-view="home" aria-pressed="true">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 9.5L10 3.5l7 6V16.5a1 1 0 0 1-1 1h-4.5v-4.5h-3v4.5H4a1 1 0 0 1-1-1V9.5z"/></svg>
+          <span>Home</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="month" aria-pressed="false">
           <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M3 8.5h14M7 2.5v3M13 2.5v3"/></svg>
           <span>Month</span>
         </button>
@@ -44,11 +48,15 @@
         </button>
         <button type="button" class="nav-tab" data-view="week" aria-pressed="false">
           <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h9"/><circle cx="15.5" cy="14.5" r="2"/></svg>
-          <span>Week &amp; Sunday Review</span>
+          <span>Week &amp; Review</span>
         </button>
         <button type="button" class="nav-tab" data-view="goals" aria-pressed="false">
           <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.5"/><circle cx="10" cy="10" r="1" fill="currentColor"/></svg>
           <span>Goals &amp; Progress</span>
+        </button>
+        <button type="button" class="nav-tab" data-view="financials" aria-pressed="false">
+          <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3 15.5h14M5 12l3.5-3.5L11.5 11 16 5.5"/><path d="M13 5.5h3v3"/></svg>
+          <span>Financials</span>
         </button>
       </nav>
 

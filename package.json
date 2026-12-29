@@ -1,0 +1,7 @@
+{
+  "name": "2027-goals",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "2027 Plan full-year goal calendar, executive summary homepage, and live Google Sheets financials dashboard."
+}
