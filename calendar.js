@@ -1,5 +1,5 @@
 // Temporal-powered Calendar & Rhythm Engine (Location-Agnostic PlainDate / PlainMonthDay)
-import { BASE_WEEKLY_RHYTHM, PLAN_MILESTONES, QUARTERS } from './data.js';
+import { BASE_WEEKLY_RHYTHM, PLAN_MILESTONES, PLAYBOOK_SECTIONS, QUARTERS } from './data.js';
 import { getDayLog } from './storage.js';
 
 export const MONTH_NAMES = [
@@ -61,15 +61,6 @@ export function formatFullDate(iso) {
 
 export function getQuarterForDate(iso) {
   const pd = Temporal.PlainDate.from(iso);
-  if (pd.year < 2027) {
-    return {
-      id: 'PREP',
-      name: 'Pre-2027 Prep (Dec 21–31)',
-      push: 'Setup, physical, attorney referrals & 1st Sunday review',
-      doneBy: 'Deadlines scheduled & ready for Jan 1 launch',
-      accent: 'character',
-    };
-  }
   const qIndex = Math.floor((pd.month - 1) / 3);
   return QUARTERS[qIndex] || QUARTERS[0];
 }
@@ -413,38 +404,43 @@ export function buildMonthGrid(year, month, weekStartsOn = 1) {
 }
 
 /**
- * Generates all 53 Monday–Sunday weeks covering Dec 21, 2026 through Jan 2, 2028
- * (Prep week + all 52 weeks of 2027).
+ * Generates all 53 calendar weeks strictly inside 2027 (Jan 1 – Dec 31, 2027).
+ * Week 1 is Fri Jan 1 – Sun Jan 3, Weeks 2–52 are full Mon–Sun weeks,
+ * and Week 53 is Mon Dec 27 – Fri Dec 31.
  */
 export function getAllPlanWeeks() {
   const weeks = [];
-  let cursor = Temporal.PlainDate.from('2026-12-21'); // Monday Dec 21, 2026
-  const end = Temporal.PlainDate.from('2027-12-31');
+  const start2027 = Temporal.PlainDate.from('2027-01-01');
+  const end2027 = Temporal.PlainDate.from('2027-12-31');
+  let cursor = start2027;
   let index = 0;
 
-  while (Temporal.PlainDate.compare(cursor, end) <= 0) {
+  while (Temporal.PlainDate.compare(cursor, end2027) <= 0) {
     const days = [];
-    for (let i = 0; i < 7; i++) {
-      days.push(cursor.add({ days: i }).toString());
+    // Advance day-by-day until Sunday (dayOfWeek === 7) or Dec 31, 2027
+    while (Temporal.PlainDate.compare(cursor, end2027) <= 0) {
+      days.push(cursor.toString());
+      const dow = cursor.dayOfWeek;
+      cursor = cursor.add({ days: 1 });
+      if (dow === 7) break;
     }
-    const sundayIso = days[6];
-    const isPrep = index === 0;
+
+    const weekNum = index + 1;
+    const endIso = days[days.length - 1];
     weeks.push({
       index,
-      label: isPrep ? 'Prep Week (Dec 21–27, 2026)' : `Week ${index}`,
-      shortLabel: isPrep ? 'Prep' : `W${index}`,
+      label: `Week ${weekNum}`,
+      shortLabel: `W${weekNum}`,
       startIso: days[0],
-      endIso: sundayIso,
-      sundayIso,
+      endIso,
+      sundayIso: endIso,
       days,
-      isPrep,
       isQuarterlyReview:
-        sundayIso === '2027-03-28' ||
-        sundayIso === '2027-06-27' ||
-        sundayIso === '2027-09-26' ||
-        sundayIso === '2027-12-26',
+        endIso === '2027-03-28' ||
+        endIso === '2027-06-27' ||
+        endIso === '2027-09-26' ||
+        endIso === '2027-12-26',
     });
-    cursor = cursor.add({ days: 7 });
     index++;
   }
   return weeks;
@@ -579,5 +575,203 @@ export function computeYearTelemetry(state) {
     reviewsLogged: reviewCount,
     avgCharacter,
     peakSideProfit,
+  };
+}
+
+/**
+ * Checks whether a Playbook task is complete (checking both playbook & linked milestone state).
+ */
+export function isPlaybookTaskDone(state, task) {
+  if (state.completedPlaybook[task.id]) return true;
+  if (task.milestoneId && state.completedMilestones[task.milestoneId]) return true;
+  return false;
+}
+
+/**
+ * Computes rich per-goal & overall progress bar metrics for the 2027 Plan.
+ */
+export function computeGoalProgressSummary(state) {
+  const t = computeYearTelemetry(state);
+  const s = state.settings;
+  const tr = state.trackers;
+
+  // Helper to compute checklist done/total for a playbook section
+  const secStats = (sectionId) => {
+    const sec = PLAYBOOK_SECTIONS.find((x) => x.id === sectionId);
+    if (!sec) return { done: 0, total: 0, pct: 0 };
+    const total = sec.tasks.length;
+    const done = sec.tasks.filter((task) => isPlaybookTaskDone(state, task)).length;
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { done, total, pct };
+  };
+
+  // Count completed Sunday reviews in 2027
+  let reviewsDone = 0;
+  for (const [iso, rev] of Object.entries(state.reviews || {})) {
+    if (!iso.startsWith('2027-')) continue;
+    if (rev && (rev.completed || Object.values(rev.scores || {}).some((v) => Number(v) > 0))) {
+      reviewsDone++;
+    }
+  }
+
+  // Count weekly chess & league games logged in 2027
+  let chessGames = 0;
+  let leagueGames = 0;
+  for (const [iso, d] of Object.entries(state.days || {})) {
+    if (!iso.startsWith('2027-')) continue;
+    if (d.chess) chessGames++;
+    if (d.league) leagueGames++;
+  }
+
+  const annualMilesGoal = Math.round(s.weeklyMilesTarget * 52);
+  const annualGymGoal = s.weeklyGymFloor * 52;
+  const annualWakeGoal = s.weeklyWakeTarget * 52;
+
+  const kickoff = secStats('week1-kickoff');
+  const trust = secStats('trust');
+  const job = secStats('job');
+  const sidebiz = secStats('sidebiz');
+  const fitness = secStats('fitness');
+  const leagues = secStats('leagues');
+  const life = secStats('life');
+
+  const innerCount = (state.innerCircle || []).length;
+  const peoplePct = Math.min(100, Math.round((innerCount / 15) * 100));
+  const profitPct = Math.min(100, Math.round((t.peakSideProfit / 5000) * 100));
+  const milesPct = Math.min(100, Math.round((t.totalMiles / annualMilesGoal) * 100));
+  const gymPct = Math.min(100, Math.round((t.totalGym / annualGymGoal) * 100));
+  const wakePct = Math.min(100, Math.round((t.totalWake / annualWakeGoal) * 100));
+  const reviewPct = Math.min(100, Math.round((reviewsDone / 52) * 100));
+
+  // Combine side business checklist + profit progress (50/50 blend if profit logged, otherwise milestone pct or higher of both)
+  const sideCombinedPct = Math.max(sidebiz.pct, Math.round((sidebiz.pct + profitPct) / 2));
+
+  // Master checklist across all 7 playbook sections + inner circle 15 people milestone
+  const allPlaybookTasks = PLAYBOOK_SECTIONS.flatMap((sec) => sec.tasks);
+  const playbookDone = allPlaybookTasks.filter((task) => isPlaybookTaskDone(state, task)).length;
+  const playbookTotal = allPlaybookTasks.length;
+  const overallMilestonePct = t.milestonesTotal > 0 ? Math.round((t.milestonesDone / t.milestonesTotal) * 100) : 0;
+
+  const tracks = [
+    {
+      id: 'week1-kickoff',
+      cardId: 'goal-card-week1-kickoff',
+      title: 'Week 1 Kickoff (Jan 1–3)',
+      category: 'character',
+      pct: kickoff.pct,
+      metric: `${kickoff.done}/${kickoff.total} tasks`,
+      sub: 'Calendar locked, physical booked, attorney refs, 1st review',
+    },
+    {
+      id: 'trust',
+      cardId: 'goal-card-trust',
+      title: 'House Trust (Rio Rico & Nogales)',
+      category: 'trust',
+      pct: trust.pct,
+      metric: `${trust.done}/${trust.total} milestones`,
+      sub: 'Deadline Mar 31 · Santa Cruz County Recorder',
+    },
+    {
+      id: 'job',
+      cardId: 'goal-card-job',
+      title: '$200k Job Search',
+      category: 'job',
+      pct: job.pct,
+      metric: `${job.done}/${job.total} milestones`,
+      sub: `${t.totalApps} apps · ${t.totalConvos} convos · ${tr.jobCompaniesCount || 0}/30 companies`,
+    },
+    {
+      id: 'sidebiz',
+      cardId: 'goal-card-sidebiz',
+      title: '$5,000/mo Side Business',
+      category: 'sidebiz',
+      pct: sideCombinedPct,
+      metric: `$${t.peakSideProfit.toLocaleString()}/$5k · ${sidebiz.done}/${sidebiz.total} tasks`,
+      sub: `Q3 $2,000/mo · Dec $5,000/mo net profit`,
+    },
+    {
+      id: 'running',
+      cardId: 'goal-card-fitness',
+      title: `Running (${s.weeklyMilesTarget}+ mi/week)`,
+      category: 'fitness',
+      pct: milesPct,
+      metric: `${t.totalMiles} / ${annualMilesGoal} mi`,
+      sub: `${fitness.done}/${fitness.total} fitness milestones · Fall 10K`,
+    },
+    {
+      id: 'gym',
+      cardId: 'goal-card-fitness',
+      title: `Gym (${s.weeklyGymFloor}–5×/week)`,
+      category: 'fitness',
+      pct: gymPct,
+      metric: `${t.totalGym} / ${annualGymGoal} sessions`,
+      sub: 'Mon / Wed / Fri full-body floor + quarterly retests',
+    },
+    {
+      id: 'wakeup',
+      cardId: 'goal-card-fitness',
+      title: `${s.wakeTime} Wake-Up (${s.weeklyWakeTarget}/7 days)`,
+      category: 'fitness',
+      pct: wakePct,
+      metric: `${t.totalWake} / ${annualWakeGoal} days`,
+      sub: `In bed by ${s.bedTime} with phone out of reach`,
+    },
+    {
+      id: 'character',
+      cardId: 'goal-card-character',
+      title: 'Become a Better Man (Sunday Reviews)',
+      category: 'character',
+      pct: reviewPct,
+      metric: `${reviewsDone}/52 reviews · Avg ${t.avgCharacter}/5`,
+      sub: 'Decisive · Calm · No Complaining · Good to Loved Ones',
+    },
+    {
+      id: 'relationships',
+      cardId: 'goal-card-relationships',
+      title: 'Relationships & 15 Inner Circle',
+      category: 'relationships',
+      pct: peoplePct,
+      metric: `${innerCount}/15 people · ${t.totalCalls} calls`,
+      sub: '2 calls + 1 date/family weekly · 1 hang + 2 new monthly',
+    },
+    {
+      id: 'leagues',
+      cardId: 'goal-card-leagues',
+      title: 'Two Leagues (Flag Football & Chess)',
+      category: 'leagues',
+      pct: leagues.pct,
+      metric: `${leagues.done}/${leagues.total} joined`,
+      sub: `${leagueGames} football · ${chessGames} chess games logged`,
+    },
+    {
+      id: 'life',
+      cardId: 'goal-card-life',
+      title: 'Money, Health & Rest',
+      category: 'life',
+      pct: life.pct,
+      metric: `${life.done}/${life.total} tasks`,
+      sub: tr.savingsGoal > 0
+        ? `Savings: $${Number(tr.savingsCurrent || 0).toLocaleString()} / $${Number(tr.savingsGoal).toLocaleString()}`
+        : 'Budget, physical, 2× dental, tax pro & 3-mo savings',
+    },
+  ];
+
+  return {
+    overallMilestonePct,
+    milestonesDone: t.milestonesDone,
+    milestonesTotal: t.milestonesTotal,
+    playbookDone,
+    playbookTotal,
+    playbookPct: playbookTotal > 0 ? Math.round((playbookDone / playbookTotal) * 100) : 0,
+    tracks,
+    sectionStats: {
+      'week1-kickoff': kickoff,
+      trust,
+      job,
+      sidebiz,
+      fitness,
+      leagues,
+      life,
+    },
   };
 }

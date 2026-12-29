@@ -25,6 +25,7 @@ import {
   WEEKDAY_NAMES_MON,
   WEEKDAY_NAMES_SUN,
   buildMonthGrid,
+  computeGoalProgressSummary,
   computeWeekStats,
   computeYearTelemetry,
   formatFullDate,
@@ -36,6 +37,7 @@ import {
   getRhythmForDate,
   getTodayPlainDate,
   getUpcomingAndOverdueEvents,
+  isPlaybookTaskDone,
 } from './calendar.js';
 
 // App runtime state
@@ -44,8 +46,8 @@ let allWeeks = [];
 const ui = {
   view: 'month', // 'month' | 'year' | 'week' | 'goals'
   year: 2027,
-  month: 1, // 1..12 (or 2026-12 for Prep)
-  weekIndex: 1, // 0 = Prep Week (Dec 21-27, 2026), 1..52 = 2027 weeks
+  month: 1, // 1..12 (all of 2027)
+  weekIndex: 0, // 0..52 (Weeks 1–53 of 2027)
   activeCategory: 'all', // 'all' | 'deadlines' | category id
   openDayIso: null,
 };
@@ -199,16 +201,13 @@ function renderControlStrip() {
   if (ui.view === 'month') {
     const sampleIso = `${ui.year}-${String(ui.month).padStart(2, '0')}-15`;
     const q = getQuarterForDate(sampleIso);
-    const isPrep = ui.year === 2026 && ui.month === 12;
+    const isJan = ui.year === 2027 && ui.month === 1;
 
-    const monthsList = [
-      { year: 2026, month: 12, label: "Prep '26" },
-      ...SHORT_MONTH_NAMES.map((name, idx) => ({ year: 2027, month: idx + 1, label: name })),
-    ];
+    const monthsList = SHORT_MONTH_NAMES.map((name, idx) => ({ year: 2027, month: idx + 1, label: name }));
 
     subnav.innerHTML = `
       <div class="month-switcher">
-        <button type="button" class="btn btn-icon" id="btn-prev-month" aria-label="Previous month" ${isPrep ? 'disabled' : ''}>
+        <button type="button" class="btn btn-icon" id="btn-prev-month" aria-label="Previous month" ${isJan ? 'disabled' : ''}>
           <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12.5 4.5L7 10l5.5 5.5"/></svg>
         </button>
         <h2 class="month-heading">${MONTH_NAMES[ui.month - 1]} ${ui.year}</h2>
@@ -236,7 +235,7 @@ function renderControlStrip() {
   } else if (ui.view === 'year') {
     subnav.innerHTML = `
       <div class="month-switcher">
-        <h2 class="month-heading">2027 Full Year (All 365 Days + Prep)</h2>
+        <h2 class="month-heading">2027 Full Year (All 365 Days)</h2>
         <span class="quarter-pill" style="--q-color: var(--accent)">
           Click any month to zoom in, or click any day to check in
         </span>
@@ -298,6 +297,11 @@ function renderMonthView() {
 
   const gridHtml = cells
     .map((cell) => {
+      // Keep calendar strictly 2027 — render leading/trailing non-2027 padding slots as inert spacers
+      if (cell.plainDate.year !== 2027) {
+        return `<div class="day-cell is-outside is-non-2027" aria-hidden="true"></div>`;
+      }
+
       const iso = cell.iso;
       const isToday = iso === todayIso;
       const isSunday = cell.plainDate.dayOfWeek === 7;
@@ -500,11 +504,8 @@ function renderYearView() {
     `;
   }).join('');
 
-  // All 12 months of 2027 + Dec 2026 Prep
-  const yearMonths = [
-    { year: 2026, month: 12, label: 'December 2026 (Before Jan 1)' },
-    ...MONTH_NAMES.map((name, i) => ({ year: 2027, month: i + 1, label: `${name} 2027` })),
-  ];
+  // All 12 months of 2027
+  const yearMonths = MONTH_NAMES.map((name, i) => ({ year: 2027, month: i + 1, label: `${name} 2027` }));
 
   const dowInitials = state.settings.weekStartsOn === 1 ? ['M', 'T', 'W', 'T', 'F', 'S', 'S'] : ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -856,21 +857,37 @@ function renderWeekView() {
 }
 
 // ==========================================================================
-// View 4: Goals & Playbook Command Center
+// View 4: Goals & Progress Command Center
 // ==========================================================================
 
 function renderGoalsView() {
   const tr = state.trackers;
+  const progress = computeGoalProgressSummary(state);
   const savingsPct = tr.savingsGoal > 0 ? Math.min(100, Math.round((tr.savingsCurrent / tr.savingsGoal) * 100)) : 0;
+
+  const renderCardProgressBar = (done, total, colorVar) => {
+    const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return `
+      <div class="card-progress-block">
+        <div class="card-progress-meta">
+          <span>${done} of ${total} tasks completed</span>
+          <strong class="mono">${pct}%</strong>
+        </div>
+        <div class="progress-track progress-track-md" aria-label="${pct}% complete">
+          <div class="progress-fill" style="--q-color: ${colorVar}; --pct: ${pct}%"></div>
+        </div>
+      </div>
+    `;
+  };
 
   const renderChecklist = (section) => `
     <ul class="checklist">
       ${section.tasks
         .map((task) => {
-          const checked = Boolean(state.completedPlaybook[task.id]);
+          const checked = isPlaybookTaskDone(state, task);
           return `
             <li class="check-item ${checked ? 'is-done' : ''}">
-              <input type="checkbox" id="pb-${task.id}" data-toggle-playbook="${task.id}" ${checked ? 'checked' : ''}>
+              <input type="checkbox" id="pb-${task.id}" data-toggle-playbook="${task.id}" data-milestone-id="${task.milestoneId || ''}" ${checked ? 'checked' : ''}>
               <label for="pb-${task.id}">${esc(task.text)}</label>
               <button type="button" class="text-btn check-due" data-open-day="${task.due}" title="Open ${task.due} in calendar">${formatShortDate(task.due)}</button>
             </li>`;
@@ -880,6 +897,7 @@ function renderGoalsView() {
   `;
 
   const secById = Object.fromEntries(PLAYBOOK_SECTIONS.map((s) => [s.id, s]));
+  const ss = progress.sectionStats;
 
   // Monthly side profit inputs Jan–Dec 2027
   const profitInputsHtml = SHORT_MONTH_NAMES.map((mName, idx) => {
@@ -935,7 +953,49 @@ function renderGoalsView() {
           )
           .join('');
 
+  const peoplePct = Math.min(100, Math.round((state.innerCircle.length / 15) * 100));
+  const charTrack = progress.tracks.find((t) => t.id === 'character');
+
   return `
+    <!-- Master 2027 Task & Goal Progress Bars Dashboard -->
+    <section class="progress-dashboard" aria-label="2027 goal and task progress">
+      <div class="progress-dashboard-head">
+        <div>
+          <h2>2027 Goal &amp; Task Progress</h2>
+          <p class="goal-summary">Live progress across every goal, milestone checklist, and annual habit target — synced automatically with your calendar.</p>
+        </div>
+        <div class="progress-hero-stat">
+          <span class="progress-hero-pct mono">${progress.playbookPct}%</span>
+          <span class="progress-hero-label">${progress.playbookDone}/${progress.playbookTotal} Core Tasks &middot; ${progress.milestonesDone}/${progress.milestonesTotal} Milestones</span>
+        </div>
+      </div>
+
+      <div class="progress-track progress-track-lg" aria-label="Overall 2027 core tasks ${progress.playbookPct}% complete">
+        <div class="progress-fill progress-fill-gradient" style="--pct: ${progress.playbookPct}%"></div>
+      </div>
+
+      <div class="progress-tracks-grid">
+        ${progress.tracks
+          .map(
+            (track) => `
+          <button type="button" class="progress-track-row" data-scroll-card="${track.cardId}">
+            <div class="progress-row-head">
+              <span class="progress-row-title">
+                <span class="cat-swatch" style="--pill-color: ${catColor(track.category)}" aria-hidden="true"></span>
+                <span>${esc(track.title)}</span>
+              </span>
+              <span class="progress-row-metric mono">${esc(track.metric)} &middot; <strong>${track.pct}%</strong></span>
+            </div>
+            <div class="progress-track progress-track-md">
+              <div class="progress-fill" style="--q-color: ${catColor(track.category)}; --pct: ${track.pct}%"></div>
+            </div>
+            <span class="progress-row-sub">${esc(track.sub)}</span>
+          </button>`
+          )
+          .join('')}
+      </div>
+    </section>
+
     <div class="quarters-grid">
       ${QUARTERS.map(
         (q) => `
@@ -948,33 +1008,36 @@ function renderGoalsView() {
     </div>
 
     <div class="goals-grid">
-      <!-- Before Jan 1 -->
-      <article class="goal-card" style="--g-color: var(--cat-character)">
+      <!-- Week 1 Kickoff -->
+      <article id="goal-card-week1-kickoff" class="goal-card" style="--g-color: var(--cat-character)">
         <div class="goal-card-head">
-          <h2>${esc(secById['before-jan1'].title)}</h2>
-          <span class="mini-month-badge">Dec 21–31</span>
+          <h2>${esc(secById['week1-kickoff'].title)}</h2>
+          <span class="mini-month-badge">Jan 1–3</span>
         </div>
-        <p class="goal-summary">${esc(secById['before-jan1'].summary)}</p>
-        ${renderChecklist(secById['before-jan1'])}
+        <p class="goal-summary">${esc(secById['week1-kickoff'].summary)}</p>
+        ${renderCardProgressBar(ss['week1-kickoff'].done, ss['week1-kickoff'].total, 'var(--cat-character)')}
+        ${renderChecklist(secById['week1-kickoff'])}
       </article>
 
       <!-- House Trust -->
-      <article class="goal-card" style="--g-color: var(--cat-trust)">
+      <article id="goal-card-trust" class="goal-card" style="--g-color: var(--cat-trust)">
         <div class="goal-card-head">
           <h2>${esc(secById.trust.title)}</h2>
           <span class="mini-month-badge">Due Mar 31</span>
         </div>
         <p class="goal-summary">${esc(secById.trust.summary)}</p>
+        ${renderCardProgressBar(ss.trust.done, ss.trust.total, 'var(--cat-trust)')}
         ${renderChecklist(secById.trust)}
       </article>
 
       <!-- $200k Job -->
-      <article class="goal-card" style="--g-color: var(--cat-job)">
+      <article id="goal-card-job" class="goal-card" style="--g-color: var(--cat-job)">
         <div class="goal-card-head">
           <h2>${esc(secById.job.title)}</h2>
           <span class="mini-month-badge">Due Jun 30</span>
         </div>
         <p class="goal-summary">${esc(secById.job.summary)}</p>
+        ${renderCardProgressBar(ss.job.done, ss.job.total, 'var(--cat-job)')}
         <div class="form-row">
           <div class="field">
             <label for="tr-role">Target Role</label>
@@ -993,12 +1056,13 @@ function renderGoalsView() {
       </article>
 
       <!-- $5k/mo Side Business -->
-      <article class="goal-card" style="--g-color: var(--cat-sidebiz)">
+      <article id="goal-card-sidebiz" class="goal-card" style="--g-color: var(--cat-sidebiz)">
         <div class="goal-card-head">
           <h2>${esc(secById.sidebiz.title)}</h2>
           <span class="mini-month-badge">$2k Sep &rarr; $5k Dec</span>
         </div>
         <p class="goal-summary">${esc(secById.sidebiz.summary)}</p>
+        ${renderCardProgressBar(ss.sidebiz.done, ss.sidebiz.total, 'var(--cat-sidebiz)')}
         <div class="form-row">
           <div class="field">
             <label for="tr-biz-name">Chosen Business (pick 1 by Mar 31)</label>
@@ -1029,12 +1093,13 @@ function renderGoalsView() {
       </article>
 
       <!-- Fitness & Starting Lifts -->
-      <article class="goal-card" style="--g-color: var(--cat-fitness)">
+      <article id="goal-card-fitness" class="goal-card" style="--g-color: var(--cat-fitness)">
         <div class="goal-card-head">
           <h2>${esc(secById.fitness.title)}</h2>
           <span class="mini-month-badge">8+ mi/wk &middot; 3–5× gym</span>
         </div>
         <p class="goal-summary">${esc(secById.fitness.summary)}</p>
+        ${renderCardProgressBar(ss.fitness.done, ss.fitness.total, 'var(--cat-fitness)')}
         ${renderChecklist(secById.fitness)}
         <div class="field">
           <label for="tr-10k">Fall 10K Race Name &amp; Date</label>
@@ -1052,12 +1117,13 @@ function renderGoalsView() {
       </article>
 
       <!-- Leagues: Flag Football & Chess -->
-      <article class="goal-card" style="--g-color: var(--cat-leagues)">
+      <article id="goal-card-leagues" class="goal-card" style="--g-color: var(--cat-leagues)">
         <div class="goal-card-head">
           <h2>${esc(secById.leagues.title)}</h2>
           <span class="mini-month-badge">Night: ${FULL_WEEKDAY_NAMES[state.settings.leagueDayOfWeek]}</span>
         </div>
         <p class="goal-summary">${esc(secById.leagues.summary)}</p>
+        ${renderCardProgressBar(ss.leagues.done, ss.leagues.total, 'var(--cat-leagues)')}
         ${LEAGUE_LINKS.map(
           (l) => `
           <a class="league-link-card" href="${l.url}" target="_blank" rel="noopener noreferrer">
@@ -1077,12 +1143,21 @@ function renderGoalsView() {
       </article>
 
       <!-- Relationships & 15 Inner Circle -->
-      <article class="goal-card" style="--g-color: var(--cat-relationships)">
+      <article id="goal-card-relationships" class="goal-card" style="--g-color: var(--cat-relationships)">
         <div class="goal-card-head">
           <h2>Relationships &amp; 15 Inner Circle</h2>
           <span class="mini-month-badge">${state.innerCircle.length}/15 listed</span>
         </div>
         <p class="goal-summary">Weekly: call 2 close people + 1 date/family time. Monthly: 1 friend get-together + 2 new people met. Due Jan 10: list 15 people &amp; birthdays.</p>
+        <div class="card-progress-block">
+          <div class="card-progress-meta">
+            <span>Inner Circle Roster (${state.innerCircle.length}/15)</span>
+            <strong class="mono">${peoplePct}%</strong>
+          </div>
+          <div class="progress-track progress-track-md">
+            <div class="progress-fill" style="--q-color: var(--cat-relationships); --pct: ${peoplePct}%"></div>
+          </div>
+        </div>
         <form id="add-person-form" class="form-row">
           <input type="text" id="person-name" placeholder="Name" required aria-label="Person name" style="padding: 0.42rem 0.55rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface);">
           <input type="text" id="person-rel" placeholder="Relation (e.g. Mom)" aria-label="Relation" style="padding: 0.42rem 0.55rem; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--bg-surface);">
@@ -1093,12 +1168,21 @@ function renderGoalsView() {
       </article>
 
       <!-- Become a Better Man (4 Pillars) -->
-      <article class="goal-card" style="--g-color: var(--cat-character)">
+      <article id="goal-card-character" class="goal-card" style="--g-color: var(--cat-character)">
         <div class="goal-card-head">
           <h2>Become a Better Man</h2>
           <span class="mini-month-badge">Scored 1–5 Sundays</span>
         </div>
         <p class="goal-summary">Score each trait every Sunday. In March, June, September, and December, ask someone close what they’ve noticed.</p>
+        <div class="card-progress-block">
+          <div class="card-progress-meta">
+            <span>${esc(charTrack?.metric || '0/52 reviews')}</span>
+            <strong class="mono">${charTrack?.pct || 0}%</strong>
+          </div>
+          <div class="progress-track progress-track-md">
+            <div class="progress-fill" style="--q-color: var(--cat-character); --pct: ${charTrack?.pct || 0}%"></div>
+          </div>
+        </div>
         <div class="form-stack">
           ${CHARACTER_TRAITS.map(
             (t) => `
@@ -1111,12 +1195,13 @@ function renderGoalsView() {
       </article>
 
       <!-- Money, Health & Rest -->
-      <article class="goal-card" style="--g-color: var(--cat-life)">
+      <article id="goal-card-life" class="goal-card" style="--g-color: var(--cat-life)">
         <div class="goal-card-head">
           <h2>${esc(secById.life.title)}</h2>
           <span class="mini-month-badge">${savingsPct}% saved</span>
         </div>
         <p class="goal-summary">${esc(secById.life.summary)}</p>
+        ${renderCardProgressBar(ss.life.done, ss.life.total, 'var(--cat-life)')}
         <div class="form-row">
           <div class="field">
             <label for="tr-sav-goal">3-Month Savings Target ($)</label>
@@ -1161,6 +1246,10 @@ function renderDayDialogContent(iso) {
 
   document.getElementById('day-dialog-eyebrow').textContent = `${q.name} • ${q.push}`;
   document.getElementById('day-dialog-title').textContent = formatFullDate(iso);
+  const prevBtn = document.getElementById('day-prev-btn');
+  const nextBtn = document.getElementById('day-next-btn');
+  if (prevBtn) prevBtn.disabled = iso <= '2027-01-01';
+  if (nextBtn) nextBtn.disabled = iso >= '2027-12-31';
 
   // Find which week this day belongs to for Weekly Remaining Quotas & Sunday Review link
   const matchingWeek = allWeeks.find((w) => w.days.includes(iso));
@@ -1642,11 +1731,34 @@ function ensureMonthlyLog(ym) {
   return state.monthlyLogs[ym];
 }
 
+// Keep linked playbook tasks & calendar milestones in sync when toggled from any view
+function syncMilestoneAndPlaybook(milestoneId, playbookId, checked) {
+  if (milestoneId) {
+    state.completedMilestones[milestoneId] = checked;
+    for (const sec of PLAYBOOK_SECTIONS) {
+      for (const task of sec.tasks) {
+        if (task.milestoneId === milestoneId) {
+          state.completedPlaybook[task.id] = checked;
+        }
+      }
+    }
+  }
+  if (playbookId) {
+    state.completedPlaybook[playbookId] = checked;
+    for (const sec of PLAYBOOK_SECTIONS) {
+      const task = sec.tasks.find((x) => x.id === playbookId);
+      if (task && task.milestoneId) {
+        state.completedMilestones[task.milestoneId] = checked;
+      }
+    }
+  }
+}
+
 function stepMonth(delta) {
   const current = Temporal.PlainYearMonth.from({ year: ui.year, month: ui.month, calendar: 'iso8601' });
   const next = current.add({ months: delta });
-  // Keep within Dec 2026 .. Dec 2027
-  const minYm = Temporal.PlainYearMonth.from({ year: 2026, month: 12, calendar: 'iso8601' });
+  // Keep strictly within Jan 2027 .. Dec 2027
+  const minYm = Temporal.PlainYearMonth.from({ year: 2027, month: 1, calendar: 'iso8601' });
   const maxYm = Temporal.PlainYearMonth.from({ year: 2027, month: 12, calendar: 'iso8601' });
   if (Temporal.PlainYearMonth.compare(next, minYm) < 0 || Temporal.PlainYearMonth.compare(next, maxYm) > 0) {
     return;
@@ -1658,26 +1770,21 @@ function stepMonth(delta) {
 
 function jumpToToday() {
   const today = getTodayPlainDate();
-  if (today.year === 2026 && today.month === 12) {
-    ui.year = 2026;
-    ui.month = 12;
-  } else if (today.year === 2027) {
+  if (today.year === 2027) {
     ui.year = 2027;
     ui.month = today.month;
+    const todayStr = today.toString();
+    const wk = allWeeks.find((w) => w.days.includes(todayStr));
+    if (wk) ui.weekIndex = wk.index;
+    render();
+    openDayDialog(todayStr);
   } else {
     ui.year = 2027;
     ui.month = 1;
-  }
-
-  const todayStr = today.toString();
-  const wk = allWeeks.find((w) => w.days.includes(todayStr));
-  if (wk) ui.weekIndex = wk.index;
-
-  render();
-  if (today.year === 2027 || (today.year === 2026 && today.month === 12 && today.day >= 21)) {
-    openDayDialog(todayStr);
-  } else {
-    showToast('Jumped to January 2027 kickoff');
+    ui.weekIndex = 0;
+    render();
+    openDayDialog('2027-01-01');
+    showToast('Jumped to January 1, 2027 kickoff');
   }
 }
 
@@ -1689,11 +1796,11 @@ function openAddEventDialog(prefillDate) {
     .join('');
 
   const dateInput = document.getElementById('ev-date');
-  if (prefillDate) {
+  if (prefillDate && prefillDate >= '2027-01-01' && prefillDate <= '2027-12-31') {
     dateInput.value = prefillDate;
   } else {
     const today = getTodayPlainDate().toString();
-    dateInput.value = today >= '2026-12-21' && today <= '2027-12-31' ? today : '2027-01-15';
+    dateInput.value = today >= '2027-01-01' && today <= '2027-12-31' ? today : '2027-01-15';
   }
   document.getElementById('ev-title').value = '';
   document.getElementById('ev-detail').value = '';
@@ -1748,6 +1855,16 @@ function wireEvents() {
   // Main view delegation (click)
   const viewRoot = document.getElementById('view-root');
   viewRoot.addEventListener('click', (e) => {
+    // Scroll smoothly to goal card when clicking a progress bar row
+    const scrollCardBtn = e.target.closest('[data-scroll-card]');
+    if (scrollCardBtn) {
+      const targetEl = document.getElementById(scrollCardBtn.dataset.scrollCard);
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      return;
+    }
+
     // Open Day Detail Dialog
     const openDayBtn = e.target.closest('[data-open-day]');
     if (openDayBtn) {
@@ -1832,13 +1949,13 @@ function wireEvents() {
     }
 
     if (t.dataset.toggleMilestone) {
-      state.completedMilestones[t.dataset.toggleMilestone] = t.checked;
+      syncMilestoneAndPlaybook(t.dataset.toggleMilestone, null, t.checked);
       commit();
       return;
     }
 
     if (t.dataset.togglePlaybook) {
-      state.completedPlaybook[t.dataset.togglePlaybook] = t.checked;
+      syncMilestoneAndPlaybook(t.dataset.milestoneId || null, t.dataset.togglePlaybook, t.checked);
       commit();
       return;
     }
@@ -1860,7 +1977,7 @@ function wireEvents() {
     if (t.dataset.monthProfit) {
       const ml = ensureMonthlyLog(t.dataset.monthProfit);
       ml.sideProfit = Number(t.value) || 0;
-      commit({ renderView: false });
+      commit();
       return;
     }
 
@@ -1937,7 +2054,7 @@ function wireEvents() {
   document.getElementById('day-prev-btn').addEventListener('click', () => {
     if (!ui.openDayIso) return;
     const prev = Temporal.PlainDate.from(ui.openDayIso).subtract({ days: 1 });
-    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2026-12-21')) < 0) return;
+    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2027-01-01')) < 0) return;
     openDayDialog(prev.toString());
   });
   document.getElementById('day-next-btn').addEventListener('click', () => {
@@ -1953,7 +2070,7 @@ function wireEvents() {
     const log = ensureDayLog(ui.openDayIso);
 
     if (t.dataset.dayToggleMilestone) {
-      state.completedMilestones[t.dataset.dayToggleMilestone] = t.checked;
+      syncMilestoneAndPlaybook(t.dataset.dayToggleMilestone, null, t.checked);
       commit();
       renderDayDialogContent(ui.openDayIso);
       return;
@@ -2156,21 +2273,13 @@ async function initializeApp() {
   state = loadState();
   allWeeks = getAllPlanWeeks();
 
-  // Default to Dec 2026 Prep if currently in late Dec 2026, or matching month in 2027
+  // Always start in 2027 (matching month if currently in 2027, otherwise January 2027)
   const today = getTodayPlainDate();
-  if (today.year === 2026 && today.month === 12) {
-    ui.year = 2026;
-    ui.month = 12;
-  } else if (today.year === 2027) {
-    ui.year = 2027;
-    ui.month = today.month;
-  } else {
-    ui.year = 2027;
-    ui.month = 1;
-  }
+  ui.year = 2027;
+  ui.month = today.year === 2027 ? today.month : 1;
 
   const currentWeek = allWeeks.find((w) => w.days.includes(today.toString()));
-  ui.weekIndex = currentWeek ? currentWeek.index : 1;
+  ui.weekIndex = currentWeek ? currentWeek.index : 0;
 
   installDialogFallbacks();
   wireEvents();

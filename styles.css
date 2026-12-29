@@ -635,6 +635,15 @@ button {
   opacity: 0.52;
 }
 
+.day-cell.is-non-2027 {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.day-cell.is-non-2027:hover {
+  background: color-mix(in srgb, var(--bg-page) 75%, var(--bg-surface));
+}
+
 .day-cell.is-today {
   box-shadow: inset 0 0 0 2px var(--accent);
   background: color-mix(in srgb, var(--accent) 5%, var(--bg-surface));
@@ -1262,8 +1271,143 @@ button {
 }
 
 /* ==========================================================================
-   Goals & Playbook View
+   Goals & Progress Dashboard
    ========================================================================== */
+
+.progress-dashboard {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 1.25rem;
+  box-shadow: var(--shadow-sm);
+  margin-block-end: 1.15rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.progress-dashboard-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.progress-dashboard-head h2 {
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.progress-hero-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.1rem;
+}
+
+.progress-hero-pct {
+  font-size: 1.55rem;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--accent);
+}
+
+.progress-hero-label {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.progress-track-md {
+  block-size: 8px;
+  margin-block-start: 0;
+}
+
+.progress-track-lg {
+  block-size: 12px;
+  margin-block-start: 0;
+}
+
+.progress-fill-gradient {
+  background: linear-gradient(90deg, var(--accent), var(--cat-fitness));
+}
+
+.progress-tracks-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+  gap: 0.7rem;
+}
+
+.progress-track-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.38rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  text-align: start;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.progress-track-row:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.progress-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.6rem;
+}
+
+.progress-row-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.progress-row-metric {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.progress-row-metric strong {
+  color: var(--text-primary);
+}
+
+.progress-row-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.card-progress-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.card-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.card-progress-meta strong {
+  color: var(--text-primary);
+}
 
 .goals-grid {
   display: grid;

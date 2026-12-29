@@ -231,7 +231,7 @@ export function buildIcsFile(state, includeWeeklyRhythm = true) {
         summary: '30-Minute Sunday Review + Top 3 Priorities',
         desc: 'Check miles, gym days, 6:30 wake-ups, 4 character scores (1-5), apps/convos/side profit, who you called, and Top 3 for next week.',
         rrule: 'FREQ=WEEKLY;BYDAY=SU;UNTIL=20271231T235959Z',
-        start: '2026-12-27',
+        start: '2027-01-03',
       },
     ];
 

@@ -1,9 +1,7 @@
 // 2027 Plan Data & Domain Configuration
-// Drafted December 21, 2026
 
 export const PLAN_META = {
   title: '2027 Plan',
-  drafted: '2026-12-21',
   subtitle:
     'Deadlines and weekly numbers are proposals — customize any target, move league night, or add personal dates anytime.',
 };
@@ -146,55 +144,44 @@ export const CHARACTER_TRAITS = [
   },
 ];
 
-// All fixed & proposed deadlines from the plan (ISO PlainDate strings)
+// All fixed & proposed 2027 deadlines from the plan (ISO PlainDate strings)
 export const PLAN_MILESTONES = [
-  // Before January 1 (Prep Week Dec 21–31, 2026)
-  {
-    id: 'prep-calendar',
-    date: '2026-12-22',
-    title: 'Put all 2027 deadlines in calendar',
-    category: 'character',
-    phase: 'Before Jan 1',
-    detail: 'Lock in deadlines, adjust any dates that do not fit, and export to your personal calendar if desired.',
-    critical: false,
-  },
-  {
-    id: 'prep-physical',
-    date: '2026-12-23',
-    title: 'Book annual physical exam',
-    category: 'life',
-    phase: 'Before Jan 1',
-    detail: 'Book physical before Feb 15 so you are medically cleared for flag football league.',
-    critical: false,
-  },
-  {
-    id: 'prep-attorney-refs',
-    date: '2026-12-24',
-    title: 'Ask 2 people for Arizona estate attorney referrals',
-    category: 'trust',
-    phase: 'Before Jan 1',
-    detail: 'Get trusted referrals early to hire by Jan 31 for Rio Rico & Nogales house trust.',
-    critical: false,
-  },
-  {
-    id: 'prep-first-review',
-    date: '2026-12-27',
-    title: 'First Sunday Review',
-    category: 'character',
-    phase: 'Before Jan 1',
-    detail: 'Run your baseline 30-minute Sunday review and set your Top 3 priorities for Week 1 of 2027.',
-    critical: true,
-  },
-
-  // January 2027
+  // January 2027 — Week 1 Kickoff
   {
     id: 'jan1-kickoff',
     date: '2027-01-01',
-    title: '2027 Kickoff — Q1 Main Push Begins',
+    title: '2027 Kickoff — Lock in calendar deadlines & start Q1 push',
     category: 'character',
     phase: 'Q1',
-    detail: 'Q1 focus: Habits, trust, job search. In bed by 10:30 PM (phone out of reach), wake at 6:30 AM.',
+    detail: 'Q1 focus: Habits, trust, job search. Adjust any deadlines that do not fit, export .ics if desired, and start 10:30 PM bed / 6:30 AM wake-up.',
     critical: false,
+  },
+  {
+    id: 'jan2-book-physical',
+    date: '2027-01-02',
+    title: 'Book annual physical exam',
+    category: 'life',
+    phase: 'Q1',
+    detail: 'Schedule your physical exam now so it is completed by Feb 15 and you are cleared for flag football league.',
+    critical: false,
+  },
+  {
+    id: 'jan3-attorney-refs',
+    date: '2027-01-03',
+    title: 'Ask 2 people for Arizona estate attorney referrals',
+    category: 'trust',
+    phase: 'Q1',
+    detail: 'Get trusted referrals early so you can hire an Arizona estate attorney by Jan 31 for the Rio Rico & Nogales house trust.',
+    critical: false,
+  },
+  {
+    id: 'jan3-first-review',
+    date: '2027-01-03',
+    title: 'First 2027 Sunday Review & Top 3 Priorities',
+    category: 'character',
+    phase: 'Q1',
+    detail: 'Run your baseline 30-minute Sunday review and write your Top 3 priorities for Week 2 of 2027.',
+    critical: true,
   },
   {
     id: 'jan10-lifts',
@@ -604,15 +591,15 @@ export const LEAGUE_LINKS = [
 
 export const PLAYBOOK_SECTIONS = [
   {
-    id: 'before-jan1',
-    title: 'Before January 1',
+    id: 'week1-kickoff',
+    title: 'Week 1 Kickoff (Jan 1–3)',
     category: 'character',
-    summary: 'Immediate prep actions between Dec 21 and Dec 31, 2026.',
+    summary: 'Immediate launch actions to kick off 2027 on the right foot.',
     tasks: [
-      { id: 'pb-cal', text: 'Put all 2027 deadlines into your calendar', due: '2026-12-22' },
-      { id: 'pb-phys', text: 'Book annual physical exam', due: '2026-12-23' },
-      { id: 'pb-refs', text: 'Ask two people for Arizona estate attorney referrals', due: '2026-12-24' },
-      { id: 'pb-rev0', text: 'Complete first Sunday review on December 27', due: '2026-12-27' },
+      { id: 'pb-cal', milestoneId: 'jan1-kickoff', text: 'Lock in all 2027 deadlines in your calendar', due: '2027-01-01' },
+      { id: 'pb-phys', milestoneId: 'jan2-book-physical', text: 'Book annual physical exam', due: '2027-01-02' },
+      { id: 'pb-refs', milestoneId: 'jan3-attorney-refs', text: 'Ask two people for Arizona estate attorney referrals', due: '2027-01-03' },
+      { id: 'pb-rev0', milestoneId: 'jan3-first-review', text: 'Complete your first 2027 Sunday review on Jan 3', due: '2027-01-03' },
     ],
   },
   {
@@ -621,11 +608,11 @@ export const PLAYBOOK_SECTIONS = [
     category: 'trust',
     summary: 'Signing the trust isn’t enough — houses must be deeded into it or covered by a recorded beneficiary deed.',
     tasks: [
-      { id: 'tr-1', text: 'Gather both deeds, parcel numbers, mortgage statements & insurance; confirm title', due: '2027-01-15' },
-      { id: 'tr-2', text: 'Hire an Arizona estate attorney', due: '2027-01-31' },
-      { id: 'tr-3', text: 'Decide trustee, successor trustee & beneficiaries', due: '2027-02-28' },
-      { id: 'tr-4', text: 'Sign and notarize trust, will & powers of attorney', due: '2027-03-15' },
-      { id: 'tr-5', text: 'Record deeds with Santa Cruz County Recorder & update insurance', due: '2027-03-31' },
+      { id: 'tr-1', milestoneId: 'jan15-trust-docs', text: 'Gather both deeds, parcel numbers, mortgage statements & insurance; confirm title', due: '2027-01-15' },
+      { id: 'tr-2', milestoneId: 'jan31-hire-attorney', text: 'Hire an Arizona estate attorney', due: '2027-01-31' },
+      { id: 'tr-3', milestoneId: 'feb28-trustee', text: 'Decide trustee, successor trustee & beneficiaries', due: '2027-02-28' },
+      { id: 'tr-4', milestoneId: 'mar15-trust-sign', text: 'Sign and notarize trust, will & powers of attorney', due: '2027-03-15' },
+      { id: 'tr-5', milestoneId: 'mar31-trust-record', text: 'Record deeds with Santa Cruz County Recorder & update insurance', due: '2027-03-31' },
     ],
   },
   {
@@ -634,11 +621,11 @@ export const PLAYBOOK_SECTIONS = [
     category: 'job',
     summary: 'Feb–May sprint: 5 tailored applications + 5 field conversations per week. Deadline: June 30.',
     tasks: [
-      { id: 'jb-1', text: 'Define target role, industry & location; verify $200k total comp', due: '2027-01-10' },
-      { id: 'jb-2', text: 'Finish resume & LinkedIn, list 30 target companies, spot skill/credential gaps', due: '2027-01-31' },
-      { id: 'jb-3', text: 'April 1 checkpoint: no interviews → fix resume/target; interviews w/o offers → practice', due: '2027-04-01' },
+      { id: 'jb-1', milestoneId: 'jan10-job-target', text: 'Define target role, industry & location; verify $200k total comp', due: '2027-01-10' },
+      { id: 'jb-2', milestoneId: 'jan31-resume-30', text: 'Finish resume & LinkedIn, list 30 target companies, spot skill/credential gaps', due: '2027-01-31' },
+      { id: 'jb-3', milestoneId: 'apr1-job-checkpoint', text: 'April 1 checkpoint: no interviews → fix resume/target; interviews w/o offers → practice', due: '2027-04-01' },
       { id: 'jb-4', text: 'Check employer outside-work & IP ownership terms before signing', due: '2027-06-25' },
-      { id: 'jb-5', text: 'Signed $200k+ offer', due: '2027-06-30' },
+      { id: 'jb-5', milestoneId: 'jun30-job-offer', text: 'Signed $200k+ offer', due: '2027-06-30' },
     ],
   },
   {
@@ -647,11 +634,11 @@ export const PLAYBOOK_SECTIONS = [
     category: 'sidebiz',
     summary: 'Count net profit, not revenue. Run ONE business until it works. Treat quarterly numbers as early warnings.',
     tasks: [
-      { id: 'sb-1', text: 'List 3 ideas built on existing skills & talk to 10 possible customers', due: '2027-02-15' },
-      { id: 'sb-2', text: 'Pick one business and set a startup spending limit', due: '2027-03-31' },
-      { id: 'sb-3', text: 'Land first paying customers', due: '2027-06-30' },
-      { id: 'sb-4', text: 'Reach $2,000/month net profit', due: '2027-09-30' },
-      { id: 'sb-5', text: 'Reach $5,000/month net profit in December', due: '2027-12-31' },
+      { id: 'sb-1', milestoneId: 'feb15-sidebiz-ideas', text: 'List 3 ideas built on existing skills & talk to 10 possible customers', due: '2027-02-15' },
+      { id: 'sb-2', milestoneId: 'mar31-sidebiz-pick', text: 'Pick one business and set a startup spending limit', due: '2027-03-31' },
+      { id: 'sb-3', milestoneId: 'jun30-first-sale', text: 'Land first paying customers', due: '2027-06-30' },
+      { id: 'sb-4', milestoneId: 'sep30-2k-month', text: 'Reach $2,000/month net profit', due: '2027-09-30' },
+      { id: 'sb-5', milestoneId: 'dec31-5k-deadline', text: 'Reach $5,000/month net profit in December', due: '2027-12-31' },
     ],
   },
   {
@@ -660,10 +647,10 @@ export const PLAYBOOK_SECTIONS = [
     category: 'fitness',
     summary: 'Run 8+ mi/wk (start 2/2/3, hit 8+ by Feb 1), Gym 3–5×/wk (Mon/Wed/Fri floor), Bed 10:30 PM phone out of reach.',
     tasks: [
-      { id: 'ft-1', text: 'Record starting lifts (retest each quarter)', due: '2027-01-10' },
-      { id: 'ft-2', text: '6:30 AM wake-up steady 5/7 days (in bed by 10:30 PM)', due: '2027-01-31' },
-      { id: 'ft-3', text: 'Reach 8+ miles/week running and hold it', due: '2027-02-01' },
-      { id: 'ft-4', text: 'Sign up for and run a Fall 10K race', due: '2027-10-24' },
+      { id: 'ft-1', milestoneId: 'jan10-lifts', text: 'Record starting lifts (retest each quarter)', due: '2027-01-10' },
+      { id: 'ft-2', milestoneId: 'jan31-wake-steady', text: '6:30 AM wake-up steady 5/7 days (in bed by 10:30 PM)', due: '2027-01-31' },
+      { id: 'ft-3', milestoneId: 'feb1-8miles', text: 'Reach 8+ miles/week running and hold it', due: '2027-02-01' },
+      { id: 'ft-4', milestoneId: 'oct24-fall-10k', text: 'Sign up for and run a Fall 10K race', due: '2027-10-24' },
     ],
   },
   {
@@ -672,8 +659,8 @@ export const PLAYBOOK_SECTIONS = [
     category: 'leagues',
     summary: 'Football (register by Jan 15, Volo closes Jan 21; doctor clearance first) & Chess (join by Jan 31, 1 rated/league game/wk).',
     tasks: [
-      { id: 'lg-1', text: 'Confirm doctor clearance & register for Flag Football league', due: '2027-01-15' },
-      { id: 'lg-2', text: 'Join a Chess club or league', due: '2027-01-31' },
+      { id: 'lg-1', milestoneId: 'jan15-football-reg', text: 'Confirm doctor clearance & register for Flag Football league', due: '2027-01-15' },
+      { id: 'lg-2', milestoneId: 'jan31-chess-join', text: 'Join a Chess club or league', due: '2027-01-31' },
     ],
   },
   {
@@ -682,12 +669,12 @@ export const PLAYBOOK_SECTIONS = [
     category: 'life',
     summary: 'Foundations that keep everything sustainable across all 52 weeks.',
     tasks: [
-      { id: 'lf-1', text: 'Set monthly budget in January', due: '2027-01-31' },
-      { id: 'lf-2', text: 'Complete annual physical exam', due: '2027-02-15' },
-      { id: 'lf-3', text: 'Ask a tax professional about setting money aside for side income', due: '2027-04-15' },
-      { id: 'lf-4', text: 'Dental cleaning #1', due: '2027-05-15' },
-      { id: 'lf-5', text: 'Dental cleaning #2', due: '2027-11-15' },
-      { id: 'lf-6', text: 'Build 3 months of expenses in savings', due: '2027-12-31' },
+      { id: 'lf-1', milestoneId: 'jan31-budget', text: 'Set monthly budget in January', due: '2027-01-31' },
+      { id: 'lf-2', milestoneId: 'feb15-physical', text: 'Complete annual physical exam', due: '2027-02-15' },
+      { id: 'lf-3', milestoneId: 'apr15-tax-pro', text: 'Ask a tax professional about setting money aside for side income', due: '2027-04-15' },
+      { id: 'lf-4', milestoneId: 'may15-dental-1', text: 'Dental cleaning #1', due: '2027-05-15' },
+      { id: 'lf-5', milestoneId: 'nov15-dental-2', text: 'Dental cleaning #2', due: '2027-11-15' },
+      { id: 'lf-6', milestoneId: 'dec31-savings', text: 'Build 3 months of expenses in savings', due: '2027-12-31' },
     ],
   },
 ];
