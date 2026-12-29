@@ -59,7 +59,26 @@ export function formatFullDate(iso) {
   return `${FULL_WEEKDAY_NAMES[pd.dayOfWeek]}, ${MONTH_NAMES[pd.month - 1]} ${pd.day}, ${pd.year}`;
 }
 
+export const WARMUP_DATES = ['2026-12-29', '2026-12-30', '2026-12-31'];
+
+export function isWarmupDate(iso) {
+  return WARMUP_DATES.includes(iso);
+}
+
+export function isActivePlanDate(iso) {
+  return iso >= '2026-12-29' && iso <= '2027-12-31';
+}
+
 export function getQuarterForDate(iso) {
+  if (isWarmupDate(iso)) {
+    return {
+      id: 'WARMUP',
+      name: 'Dec 29–31 Warm-Up',
+      push: 'Running only — build momentum into Jan 1',
+      doneBy: 'Hit your runs Dec 29–31 & start 2027 in motion',
+      accent: 'fitness',
+    };
+  }
   const pd = Temporal.PlainDate.from(iso);
   const qIndex = Math.floor((pd.month - 1) / 3);
   return QUARTERS[qIndex] || QUARTERS[0];
@@ -92,6 +111,21 @@ function getSideBizDetail(pd) {
  * job search sprint months (Feb–May), and phase-specific instructions.
  */
 export function getRhythmForDate(iso, settings) {
+  // Dec 29–31, 2026: Running is the ONLY task needed
+  if (isWarmupDate(iso)) {
+    return [
+      {
+        id: 'warmup-run',
+        label: 'Run (Warm-Up)',
+        short: 'Run',
+        detail: 'Running is the only task needed for Dec 29–31 — get your miles in and carry momentum into 2027.',
+        category: 'fitness',
+        type: 'run',
+        targetMiles: 2,
+      },
+    ];
+  }
+
   const pd = Temporal.PlainDate.from(iso);
   const dow = pd.dayOfWeek; // 1=Mon..7=Sun
   const base = BASE_WEEKLY_RHYTHM[dow];
@@ -404,21 +438,21 @@ export function buildMonthGrid(year, month, weekStartsOn = 1) {
 }
 
 /**
- * Generates all 53 calendar weeks strictly inside 2027 (Jan 1 – Dec 31, 2027).
- * Week 1 is Fri Jan 1 – Sun Jan 3, Weeks 2–52 are full Mon–Sun weeks,
- * and Week 53 is Mon Dec 27 – Fri Dec 31.
+ * Generates all 53 calendar weeks covering Dec 29, 2026 through Dec 31, 2027.
+ * Week 1 is Tue Dec 29, 2026 – Sun Jan 3, 2027 (Dec 29–31 running warm-up + Jan 1–3 kickoff),
+ * Weeks 2–52 are full Mon–Sun weeks, and Week 53 is Mon Dec 27 – Fri Dec 31, 2027.
  */
 export function getAllPlanWeeks() {
   const weeks = [];
-  const start2027 = Temporal.PlainDate.from('2027-01-01');
-  const end2027 = Temporal.PlainDate.from('2027-12-31');
-  let cursor = start2027;
+  const startPlan = Temporal.PlainDate.from('2026-12-29');
+  const endPlan = Temporal.PlainDate.from('2027-12-31');
+  let cursor = startPlan;
   let index = 0;
 
-  while (Temporal.PlainDate.compare(cursor, end2027) <= 0) {
+  while (Temporal.PlainDate.compare(cursor, endPlan) <= 0) {
     const days = [];
     // Advance day-by-day until Sunday (dayOfWeek === 7) or Dec 31, 2027
-    while (Temporal.PlainDate.compare(cursor, end2027) <= 0) {
+    while (Temporal.PlainDate.compare(cursor, endPlan) <= 0) {
       days.push(cursor.toString());
       const dow = cursor.dayOfWeek;
       cursor = cursor.add({ days: 1 });
@@ -525,7 +559,7 @@ export function computeYearTelemetry(state) {
   let totalCalls = 0;
 
   for (const [iso, d] of Object.entries(state.days || {})) {
-    if (!iso.startsWith('2027-')) continue;
+    if (!isActivePlanDate(iso)) continue;
     totalMiles += Number(d.miles) || 0;
     if (d.gym) totalGym++;
     if (d.wake630) totalWake++;

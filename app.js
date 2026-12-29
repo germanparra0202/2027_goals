@@ -37,7 +37,10 @@ import {
   getRhythmForDate,
   getTodayPlainDate,
   getUpcomingAndOverdueEvents,
+  isActivePlanDate,
   isPlaybookTaskDone,
+  isWarmupDate,
+  WARMUP_DATES,
 } from './calendar.js';
 import {
   APPS_SCRIPT_SNIPPET,
@@ -132,6 +135,23 @@ function applyColorScheme(pref) {
 
 function getSystemColorSchemeLabel() {
   return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+// 2-state quick toggle per Modern Web Guidance (dark-mode-toggle):
+// Switches to opposite of currently rendered scheme; removes override when returning to OS default.
+function toggleQuickColorScheme() {
+  const stored = getStoredColorScheme();
+  const system = getSystemColorSchemeLabel();
+  const rendered = stored || system;
+  const target = rendered === 'dark' ? 'light' : 'dark';
+  if (target === system) {
+    applyColorScheme(null);
+  } else {
+    applyColorScheme(target);
+  }
+  const settingsDialog = document.getElementById('settings-dialog');
+  if (settingsDialog && settingsDialog.open) renderSettingsContent();
+  showToast(`Switched to ${target} mode`);
 }
 
 // ==========================================================================
@@ -294,14 +314,29 @@ function renderControlStrip() {
 
 function renderHomeView() {
   const today = getTodayPlainDate();
-  const focusIso = today.year === 2027 ? today.toString() : '2027-01-01';
+  const todayStr = today.toString();
+  const focusIso = isActivePlanDate(todayStr) ? todayStr : '2027-01-01';
   const currentQ = getQuarterForDate(focusIso);
   const progress = computeGoalProgressSummary(state);
   const t = computeYearTelemetry(state);
   const s = state.settings;
   const activeWeek = allWeeks[ui.weekIndex] || allWeeks[0];
   const weekStats = activeWeek ? computeWeekStats(activeWeek, state) : null;
-  const milesTarget = activeWeek && activeWeek.startIso.startsWith('2027-01') ? 7 : s.weeklyMilesTarget;
+  const milesTarget = activeWeek && (activeWeek.startIso.startsWith('2026-12') || activeWeek.startIso.startsWith('2027-01')) ? 7 : s.weeklyMilesTarget;
+
+  // Warm-up Dec 29-31 quick cards
+  const warmupStripHtml = WARMUP_DATES.map((wIso) => {
+    const pd = Temporal.PlainDate.from(wIso);
+    const d = getDayLog(state, wIso);
+    const ran = Boolean(d.completedItems?.['warmup-run']) || (Number(d.miles) || 0) > 0;
+    const isToday = wIso === todayStr;
+    return `
+      <button type="button" class="warmup-day-pill ${ran ? 'is-done' : ''} ${isToday ? 'is-today' : ''}" data-open-day="${wIso}">
+        <span class="warmup-dow">${FULL_WEEKDAY_NAMES[pd.dayOfWeek].slice(0, 3)}</span>
+        <span class="warmup-date mono">Dec ${pd.day}</span>
+        <span class="warmup-tag">${Number(d.miles) > 0 ? `${d.miles} mi ✓` : ran ? 'Run ✓' : 'Run'}</span>
+      </button>`;
+  }).join('');
 
   // Helper to find the next incomplete task in a playbook section
   const nextTaskFor = (sectionId) => {
@@ -429,16 +464,24 @@ function renderHomeView() {
         </span>
         <h2 class="home-hero-title">2027 Plan — Executive Summary</h2>
         <p class="home-hero-sub">
-          Nine goals, four quarters, one disciplined rhythm. Done by end of ${esc(currentQ.id)}: <strong>${esc(currentQ.doneBy)}</strong>.
+          Nine goals, four quarters, one disciplined rhythm. Done by end of ${esc(currentQ.id === 'WARMUP' ? 'Dec 29–31' : currentQ.id)}: <strong>${esc(currentQ.doneBy)}</strong>.
         </p>
         <div class="home-hero-actions">
           <button type="button" class="btn btn-primary" data-open-day="${focusIso}">
-            Open ${focusIso === '2027-01-01' ? 'Jan 1 Kickoff' : 'Today'}
+            Open ${isWarmupDate(focusIso) ? `Today (${formatShortDate(focusIso)})` : focusIso === '2027-01-01' ? 'Jan 1 Kickoff' : 'Today'}
           </button>
           <button type="button" class="btn btn-subtle" data-go-view="month">Month Calendar</button>
           <button type="button" class="btn btn-subtle" data-go-view="week">Sunday Review</button>
           <button type="button" class="btn btn-subtle" data-go-view="goals">All Progress Bars</button>
           <button type="button" class="btn btn-subtle" data-go-view="financials">Live Financials</button>
+        </div>
+
+        <div class="warmup-strip-box" aria-label="December 29 to 31 running warm-up">
+          <div class="warmup-strip-meta">
+            <strong>Dec 29–31 Warm-Up</strong>
+            <span>Running is the only task needed</span>
+          </div>
+          <div class="warmup-pills-row">${warmupStripHtml}</div>
         </div>
       </div>
 
@@ -589,15 +632,17 @@ function renderMonthView() {
 
   const gridHtml = cells
     .map((cell) => {
-      // Keep calendar strictly 2027 — render leading/trailing non-2027 padding slots as inert spacers
-      if (cell.plainDate.year !== 2027) {
+      const iso = cell.iso;
+      const isWarmup = isWarmupDate(iso);
+
+      // Keep calendar strictly Dec 29–31, 2026 + all 365 days of 2027
+      if (!isActivePlanDate(iso)) {
         return `<div class="day-cell is-outside is-non-2027" aria-hidden="true"></div>`;
       }
 
-      const iso = cell.iso;
       const isToday = iso === todayIso;
       const isSunday = cell.plainDate.dayOfWeek === 7;
-      const events = getEventsForDate(iso, state);
+      const events = isWarmup ? [] : getEventsForDate(iso, state);
       const rhythm = getRhythmForDate(iso, state.settings);
       const dayLog = getDayLog(state, iso);
 
@@ -624,7 +669,8 @@ function renderMonthView() {
       const hasCritical = visibleEvents.some((e) => e.critical);
       const classes = [
         'day-cell',
-        cell.inMonth ? '' : 'is-outside',
+        !cell.inMonth && !isWarmup ? 'is-outside' : '',
+        isWarmup ? 'is-warmup' : '',
         isToday ? 'is-today' : '',
         isSunday ? 'is-sunday' : '',
         hasCritical ? 'has-critical' : '',
@@ -636,7 +682,9 @@ function renderMonthView() {
       const pips = [];
       if (dayLog.wake630) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-fitness)" title="6:30 AM wake-up"></span>`);
       if (dayLog.gym) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-job)" title="Gym completed"></span>`);
-      if (Number(dayLog.miles) > 0) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-leagues)" title="Ran ${dayLog.miles} mi"></span>`);
+      if (Number(dayLog.miles) > 0 || (isWarmup && dayLog.completedItems?.['warmup-run'])) {
+        pips.push(`<span class="status-pip" style="--pip-color: var(--cat-fitness)" title="Ran ${dayLog.miles || 0} mi"></span>`);
+      }
       if (dayLog.note && dayLog.note.trim()) pips.push(`<span class="status-pip" style="--pip-color: var(--cat-character)" title="Has note"></span>`);
 
       const eventChipsHtml = visibleEvents
@@ -651,13 +699,23 @@ function renderMonthView() {
       const moreCount = visibleEvents.length > 3 ? `<span class="rhythm-tag">+${visibleEvents.length - 3} more</span>` : '';
 
       const rhythmTagsHtml = visibleRhythm
-        .map((r) => `<span class="rhythm-tag" style="--chip-color: ${catColor(r.category)}">${esc(r.short)}</span>`)
+        .map((r) => {
+          const label =
+            isWarmup && Number(dayLog.miles) > 0
+              ? `Run ${dayLog.miles}m ✓`
+              : isWarmup && dayLog.completedItems?.['warmup-run']
+                ? 'Run ✓'
+                : r.short;
+          return `<span class="rhythm-tag" style="--chip-color: ${catColor(r.category)}">${esc(label)}</span>`;
+        })
         .join('');
+
+      const dayNumLabel = isWarmup ? `Dec ${cell.plainDate.day}` : String(cell.plainDate.day);
 
       return `
         <button type="button" class="${classes}" data-open-day="${iso}" aria-label="${esc(formatFullDate(iso))}">
           <span class="day-top">
-            <span class="day-num">${cell.plainDate.day}</span>
+            <span class="day-num ${isWarmup ? 'is-warmup-num' : ''}">${dayNumLabel}</span>
             <span class="day-status-dots">${pips.join('')}</span>
           </span>
           <span class="day-chips">
@@ -895,10 +953,36 @@ function renderYearView() {
     return m.category === ui.activeCategory;
   });
 
+  // Compact 3-day Dec 29–31 Running Warm-Up bar for Year View
+  const warmupYearBar = `
+    <section class="panel-card warmup-year-bar" aria-label="December 29 to 31 running warm-up">
+      <div class="warmup-year-left">
+        <h3>Dec 29–31, 2026 &middot; Running Warm-Up</h3>
+        <p class="goal-summary">3-day runway into 2027 — running is the only task needed.</p>
+      </div>
+      <div class="warmup-pills-row">
+        ${WARMUP_DATES.map((wIso) => {
+          const pd = Temporal.PlainDate.from(wIso);
+          const d = getDayLog(state, wIso);
+          const ran = Boolean(d.completedItems?.['warmup-run']) || (Number(d.miles) || 0) > 0;
+          const isToday = wIso === todayIso;
+          return `
+            <button type="button" class="warmup-day-pill ${ran ? 'is-done' : ''} ${isToday ? 'is-today' : ''}" data-open-day="${wIso}">
+              <span class="warmup-dow">${FULL_WEEKDAY_NAMES[pd.dayOfWeek].slice(0, 3)}</span>
+              <span class="warmup-date mono">Dec ${pd.day}</span>
+              <span class="warmup-tag">${Number(d.miles) > 0 ? `${d.miles} mi ✓` : ran ? 'Run ✓' : 'Run'}</span>
+            </button>`;
+        }).join('')}
+      </div>
+    </section>
+  `;
+
   return `
     <section aria-label="Quarterly order of attack">
       <div class="quarters-grid">${quartersHtml}</div>
     </section>
+
+    ${warmupYearBar}
 
     <section aria-label="All 12 months of 2027">
       <div class="year-months-grid">${monthsGridHtml}</div>
@@ -973,12 +1057,23 @@ function renderWeekView() {
       const pd = Temporal.PlainDate.from(iso);
       const isToday = iso === todayIso;
       const isSun = pd.dayOfWeek === 7;
+      const isWarmup = isWarmupDate(iso);
       const d = getDayLog(state, iso);
-      const events = getEventsForDate(iso, state);
+      const events = isWarmup ? [] : getEventsForDate(iso, state);
       const rhythm = getRhythmForDate(iso, state.settings).filter((r) => r.type !== 'wake');
 
+      const quickTogglesHtml = isWarmup
+        ? `<span class="quota-pill ${Number(d.miles) > 0 || d.completedItems?.['warmup-run'] ? 'is-met' : ''}">Warm-Up: <strong>Run Only</strong></span>`
+        : `
+            <button type="button" class="quick-toggle ${d.wake630 ? 'is-on' : ''}" style="--t-color: var(--cat-fitness)" data-quick-toggle="${iso}" data-field="wake630">6:30</button>
+            <button type="button" class="quick-toggle ${d.gym ? 'is-on' : ''}" style="--t-color: var(--cat-job)" data-quick-toggle="${iso}" data-field="gym">Gym</button>
+            <button type="button" class="quick-toggle ${d.kindAct ? 'is-on' : ''}" style="--t-color: var(--cat-character)" data-quick-toggle="${iso}" data-field="kindAct">Kind Act</button>
+            ${isSun ? `<button type="button" class="quick-toggle ${d.rest ? 'is-on' : ''}" style="--t-color: var(--cat-life)" data-quick-toggle="${iso}" data-field="rest">Rest</button>` : ''}
+            ${pd.dayOfWeek === s.leagueDayOfWeek ? `<button type="button" class="quick-toggle ${d.league ? 'is-on' : ''}" style="--t-color: var(--cat-leagues)" data-quick-toggle="${iso}" data-field="league">League</button>` : ''}
+          `;
+
       return `
-        <article class="week-day-card ${isToday ? 'is-today' : ''} ${isSun ? 'is-sunday' : ''}">
+        <article class="week-day-card ${isToday ? 'is-today' : ''} ${isSun ? 'is-sunday' : ''} ${isWarmup ? 'is-warmup' : ''}">
           <div class="week-day-head">
             <button type="button" class="week-day-btn" data-open-day="${iso}">
               ${FULL_WEEKDAY_NAMES[pd.dayOfWeek].slice(0, 3)} ${pd.month}/${pd.day}
@@ -986,13 +1081,7 @@ function renderWeekView() {
             ${Number(d.miles) > 0 ? `<span class="mini-month-badge mono">${d.miles} mi</span>` : ''}
           </div>
 
-          <div class="quick-toggles">
-            <button type="button" class="quick-toggle ${d.wake630 ? 'is-on' : ''}" style="--t-color: var(--cat-fitness)" data-quick-toggle="${iso}" data-field="wake630">6:30</button>
-            <button type="button" class="quick-toggle ${d.gym ? 'is-on' : ''}" style="--t-color: var(--cat-job)" data-quick-toggle="${iso}" data-field="gym">Gym</button>
-            <button type="button" class="quick-toggle ${d.kindAct ? 'is-on' : ''}" style="--t-color: var(--cat-character)" data-quick-toggle="${iso}" data-field="kindAct">Kind Act</button>
-            ${isSun ? `<button type="button" class="quick-toggle ${d.rest ? 'is-on' : ''}" style="--t-color: var(--cat-life)" data-quick-toggle="${iso}" data-field="rest">Rest</button>` : ''}
-            ${pd.dayOfWeek === s.leagueDayOfWeek ? `<button type="button" class="quick-toggle ${d.league ? 'is-on' : ''}" style="--t-color: var(--cat-leagues)" data-quick-toggle="${iso}" data-field="league">League</button>` : ''}
-          </div>
+          <div class="quick-toggles">${quickTogglesHtml}</div>
 
           <div class="day-chips">
             ${events
@@ -1009,7 +1098,7 @@ function renderWeekView() {
               .join('')}
           </div>
           <button type="button" class="text-btn" style="margin-block-start: auto; font-size: 0.76rem; text-align: start;" data-open-day="${iso}">
-            Log miles, calls &amp; notes &rarr;
+            ${isWarmup ? 'Log run miles &rarr;' : 'Log miles, calls &amp; notes &rarr;'}
           </button>
         </article>
       `;
@@ -1540,8 +1629,63 @@ function renderDayDialogContent(iso) {
   document.getElementById('day-dialog-title').textContent = formatFullDate(iso);
   const prevBtn = document.getElementById('day-prev-btn');
   const nextBtn = document.getElementById('day-next-btn');
-  if (prevBtn) prevBtn.disabled = iso <= '2027-01-01';
+  if (prevBtn) prevBtn.disabled = iso <= '2026-12-29';
   if (nextBtn) nextBtn.disabled = iso >= '2027-12-31';
+
+  // Focused Running-Only view for Dec 29–31, 2026
+  if (isWarmupDate(iso)) {
+    const ran = Boolean(log.completedItems?.['warmup-run']) || (Number(log.miles) || 0) > 0;
+    const body = document.getElementById('day-dialog-body');
+    body.innerHTML = `
+      <div class="due-banner">
+        <div class="due-banner-top">
+          <div>
+            <p class="due-banner-headline">Running Warm-Up Day</p>
+            <p class="due-banner-sub">Running is the only task needed for Dec 29–31 before your full 2027 plan begins Jan 1.</p>
+          </div>
+          <span class="due-count-badge is-clear">${ran ? 'RUN LOGGED ✓' : 'RUN ONLY'}</span>
+        </div>
+      </div>
+
+      <div class="day-section">
+        <div class="section-heading-row">
+          <h2>Today’s Only Task</h2>
+          <span class="mini-month-badge">${ran ? '1/1' : '0/1'}</span>
+        </div>
+        <ul class="task-list">
+          <li class="task-item ${ran ? 'is-done' : ''}" style="--item-color: var(--cat-fitness)">
+            <input type="checkbox" id="dr-warmup-run" data-day-rhythm="warmup-run" ${ran ? 'checked' : ''}>
+            <label for="dr-warmup-run" class="task-item-content">
+              <span class="task-item-head">
+                <span class="task-item-title">Run (Warm-Up)</span>
+                <span class="due-cat-tag">Fitness</span>
+              </span>
+              <span class="task-item-detail">Get your run in and carry momentum straight into January 1, 2027.</span>
+            </label>
+          </li>
+        </ul>
+      </div>
+
+      <div class="day-section">
+        <h2>Log Your Run</h2>
+        <div class="form-row">
+          <div class="field">
+            <label for="dl-miles">Miles Run</label>
+            <input type="number" id="dl-miles" min="0" max="50" step="0.1" value="${log.miles || ''}" placeholder="e.g. 2.5" data-day-num="miles">
+          </div>
+        </div>
+      </div>
+
+      <div class="day-section">
+        <h2>Run Notes (Optional)</h2>
+        <div class="field">
+          <label for="dl-note">Pace, route, or how you felt</label>
+          <textarea id="dl-note" rows="3" placeholder="Optional run notes..." data-day-text="note">${esc(log.note || '')}</textarea>
+        </div>
+      </div>
+    `;
+    return;
+  }
 
   // Find which week this day belongs to for Weekly Remaining Quotas & Sunday Review link
   const matchingWeek = allWeeks.find((w) => w.days.includes(iso));
@@ -2087,10 +2231,10 @@ function stepMonth(delta) {
 
 function jumpToToday() {
   const today = getTodayPlainDate();
-  if (today.year === 2027) {
+  const todayStr = today.toString();
+  if (isActivePlanDate(todayStr)) {
     ui.year = 2027;
-    ui.month = today.month;
-    const todayStr = today.toString();
+    ui.month = today.year === 2027 ? today.month : 1;
     const wk = allWeeks.find((w) => w.days.includes(todayStr));
     if (wk) ui.weekIndex = wk.index;
     render();
@@ -2113,11 +2257,11 @@ function openAddEventDialog(prefillDate) {
     .join('');
 
   const dateInput = document.getElementById('ev-date');
-  if (prefillDate && prefillDate >= '2027-01-01' && prefillDate <= '2027-12-31') {
+  if (prefillDate && isActivePlanDate(prefillDate)) {
     dateInput.value = prefillDate;
   } else {
     const today = getTodayPlainDate().toString();
-    dateInput.value = today >= '2027-01-01' && today <= '2027-12-31' ? today : '2027-01-15';
+    dateInput.value = isActivePlanDate(today) ? today : '2027-01-15';
   }
   document.getElementById('ev-title').value = '';
   document.getElementById('ev-detail').value = '';
@@ -2140,6 +2284,7 @@ function wireEvents() {
   // Header & Footer buttons
   document.getElementById('btn-jump-today').addEventListener('click', jumpToToday);
   document.getElementById('btn-add-event').addEventListener('click', () => openAddEventDialog());
+  document.getElementById('btn-quick-theme')?.addEventListener('click', toggleQuickColorScheme);
   document.getElementById('btn-open-settings').addEventListener('click', openSettingsDialog);
   document.getElementById('btn-footer-settings').addEventListener('click', openSettingsDialog);
   document.getElementById('btn-footer-ics').addEventListener('click', () => {
@@ -2418,7 +2563,7 @@ function wireEvents() {
   document.getElementById('day-prev-btn').addEventListener('click', () => {
     if (!ui.openDayIso) return;
     const prev = Temporal.PlainDate.from(ui.openDayIso).subtract({ days: 1 });
-    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2027-01-01')) < 0) return;
+    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2026-12-29')) < 0) return;
     openDayDialog(prev.toString());
   });
   document.getElementById('day-next-btn').addEventListener('click', () => {
@@ -2443,6 +2588,9 @@ function wireEvents() {
     if (t.dataset.dayRhythm) {
       if (!log.completedItems) log.completedItems = {};
       log.completedItems[t.dataset.dayRhythm] = t.checked;
+      if (t.dataset.dayRhythm === 'warmup-run' && !t.checked) {
+        log.miles = 0;
+      }
       if (t.dataset.syncField) {
         log[t.dataset.syncField] = t.checked;
       }
