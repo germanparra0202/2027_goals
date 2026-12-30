@@ -47,6 +47,8 @@ export function createInitialState() {
       fall10kName: '',
       savingsGoal: 0,
       savingsCurrent: 0,
+      netWorthBaseline: 245000,
+      manualNetWorth: null,
     },
   };
 }

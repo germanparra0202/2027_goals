@@ -455,6 +455,130 @@ function renderHomeView() {
     `;
   }
 
+  // Home Key Stats calculations (Total Miles, Net Worth Increase from $245k baseline, etc.)
+  const nwBaseline = Number(state.trackers.netWorthBaseline) || 245000;
+  const liveNw =
+    financialsState.status === 'ok' && financialsState.parsed
+      ? financialsState.parsed.netWorth.totalNetWorth ?? financialsState.parsed.mom.latestCompleted?.netWorth ?? null
+      : null;
+  const currentNw =
+    liveNw !== null
+      ? liveNw
+      : state.trackers.manualNetWorth !== null && state.trackers.manualNetWorth !== ''
+        ? Number(state.trackers.manualNetWorth)
+        : nwBaseline;
+  const nwIncrease = currentNw - nwBaseline;
+  const nwIncreasePct = nwBaseline > 0 ? Math.round((nwIncrease / nwBaseline) * 1000) / 10 : 0;
+
+  const annualMilesGoal = Math.round(s.weeklyMilesTarget * 52);
+  const annualGymGoal = s.weeklyGymFloor * 52;
+  const annualWakeGoal = s.weeklyWakeTarget * 52;
+  const milesPct = Math.min(100, Math.round((t.totalMiles / annualMilesGoal) * 100));
+  const gymPct = Math.min(100, Math.round((t.totalGym / annualGymGoal) * 100));
+  const wakePct = Math.min(100, Math.round((t.totalWake / annualWakeGoal) * 100));
+  const sidePct = Math.min(100, Math.round((t.peakSideProfit / 5000) * 100));
+  const charTrack = progress.tracks.find((x) => x.id === 'character');
+  const reviewsPct = charTrack ? charTrack.pct : 0;
+  const milestonesPct = progress.overallMilestonePct;
+
+  const homeStatsHtml = `
+    <section aria-label="2027 key stats overview" style="margin-block-end: 1.35rem;">
+      <div class="section-heading-row" style="margin-block-end: 0.7rem;">
+        <h2 style="font-size: 1.05rem; font-weight: 800;">2027 Scoreboard &amp; Key Stats</h2>
+        <span class="milestone-meta">Live totals across your calendar &amp; financials</span>
+      </div>
+      <div class="home-stats-grid">
+        <article class="home-stat-card" style="--stat-color: var(--cat-fitness)">
+          <div class="home-stat-top">
+            <span class="kpi-label">Total Miles Run</span>
+            <span class="mini-month-badge mono">${milesPct}%</span>
+          </div>
+          <div class="home-stat-value mono" style="color: var(--cat-fitness)">${t.totalMiles} <span class="home-stat-unit">mi</span></div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-fitness); --pct: ${milesPct}%"></div></div>
+          <span class="kpi-sub">Goal: ${annualMilesGoal} mi/yr (${s.weeklyMilesTarget}+ mi/wk)</span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-trust)">
+          <div class="home-stat-top">
+            <span class="kpi-label">Net Worth Increase</span>
+            ${
+              liveNw !== null
+                ? `<span class="mini-month-badge" style="color: var(--cat-fitness);">Live Sheet</span>`
+                : `<button type="button" class="text-btn" id="btn-edit-home-nw" style="font-size: 0.72rem;">Update $</button>`
+            }
+          </div>
+          <div class="home-stat-value mono" style="color: ${nwIncrease > 0 ? 'var(--cat-fitness)' : nwIncrease < 0 ? 'var(--cat-relationships)' : 'var(--text-primary)'}">
+            ${formatSignedCurrency(nwIncrease)}
+          </div>
+          <span class="kpi-sub">
+            From <strong>$245k</strong> baseline (${nwIncreasePct >= 0 ? '+' : ''}${nwIncreasePct}%)
+          </span>
+          <span class="kpi-sub mono">Current: <strong>${formatCurrency(currentNw)}</strong></span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-job)">
+          <div class="home-stat-top">
+            <span class="kpi-label">Gym Sessions</span>
+            <span class="mini-month-badge mono">${gymPct}%</span>
+          </div>
+          <div class="home-stat-value mono" style="color: var(--cat-job)">${t.totalGym}</div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-job); --pct: ${gymPct}%"></div></div>
+          <span class="kpi-sub">Goal: ${annualGymGoal}+ floor (${s.weeklyGymFloor}–5×/wk)</span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-fitness)">
+          <div class="home-stat-top">
+            <span class="kpi-label">${esc(s.wakeTime)} Wake-Ups</span>
+            <span class="mini-month-badge mono">${wakePct}%</span>
+          </div>
+          <div class="home-stat-value mono">${t.totalWake} <span class="home-stat-unit">days</span></div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-fitness); --pct: ${wakePct}%"></div></div>
+          <span class="kpi-sub">Goal: ${annualWakeGoal} days (${s.weeklyWakeTarget}/7 steady)</span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-sidebiz)">
+          <div class="home-stat-top">
+            <span class="kpi-label">Side Business Profit</span>
+            <span class="mini-month-badge mono">${sidePct}%</span>
+          </div>
+          <div class="home-stat-value mono" style="color: var(--cat-sidebiz)">${formatCurrency(t.peakSideProfit)}<span class="home-stat-unit">/mo</span></div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-sidebiz); --pct: ${sidePct}%"></div></div>
+          <span class="kpi-sub">Peak net · Q3 $2k &rarr; Dec $5k/mo</span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-job)">
+          <div class="home-stat-top">
+            <span class="kpi-label">Job Search Outreach</span>
+            <span class="mini-month-badge mono">${ss.job.done}/${ss.job.total} steps</span>
+          </div>
+          <div class="home-stat-value mono">${t.totalApps} <span class="home-stat-unit">apps</span> &middot; ${t.totalConvos} <span class="home-stat-unit">convos</span></div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-job); --pct: ${ss.job.pct}%"></div></div>
+          <span class="kpi-sub">Target: $200k signed offer by Jun 30</span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-character)">
+          <div class="home-stat-top">
+            <span class="kpi-label">Better Man Score</span>
+            <span class="mini-month-badge mono">${reviewsPct}%</span>
+          </div>
+          <div class="home-stat-value mono" style="color: var(--cat-character)">${t.avgCharacter} <span class="home-stat-unit">/ 5</span></div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-character); --pct: ${reviewsPct}%"></div></div>
+          <span class="kpi-sub">${t.reviewsLogged} / 52 Sunday reviews logged</span>
+        </article>
+
+        <article class="home-stat-card" style="--stat-color: var(--cat-relationships)">
+          <div class="home-stat-top">
+            <span class="kpi-label">People &amp; Milestones</span>
+            <span class="mini-month-badge mono">${milestonesPct}%</span>
+          </div>
+          <div class="home-stat-value mono">${t.totalCalls} <span class="home-stat-unit">calls</span> &middot; ${state.innerCircle.length}<span class="home-stat-unit">/15</span></div>
+          <div class="progress-track"><div class="progress-fill" style="--q-color: var(--cat-relationships); --pct: ${milestonesPct}%"></div></div>
+          <span class="kpi-sub">${progress.milestonesDone}/${progress.milestonesTotal} key 2027 milestones done</span>
+        </article>
+      </div>
+    </section>
+  `;
+
   return `
     <!-- Hero Executive Banner -->
     <section class="home-hero" aria-label="2027 Plan executive overview">
@@ -494,6 +618,8 @@ function renderHomeView() {
         <span class="milestone-meta" style="margin-block-start: 0.25rem;">Updates live as you check off days &amp; deadlines</span>
       </div>
     </section>
+
+    ${homeStatsHtml}
 
     <!-- Highest Priorities for 2027 -->
     <section aria-label="Highest priorities for 2027">
@@ -2320,6 +2446,26 @@ function wireEvents() {
   // Main view delegation (click)
   const viewRoot = document.getElementById('view-root');
   viewRoot.addEventListener('click', (e) => {
+    // Quick manual Net Worth update on Home (used when live Google Sheet isn't connected yet)
+    if (e.target.closest('#btn-edit-home-nw')) {
+      const current = state.trackers.manualNetWorth ?? state.trackers.netWorthBaseline ?? 245000;
+      const entered = window.prompt(
+        'Enter your current Net Worth ($) to calculate increase from your $245,000 baseline (automatically overridden once your Google Sheet is connected live):',
+        String(current)
+      );
+      if (entered !== null) {
+        const cleaned = Number(String(entered).replace(/[$,\s]/g, ''));
+        if (Number.isFinite(cleaned) && cleaned >= 0) {
+          state.trackers.manualNetWorth = cleaned;
+          commit();
+          showToast(`Updated Net Worth to ${formatCurrency(cleaned)}`);
+        } else {
+          showToast('Please enter a valid dollar amount');
+        }
+      }
+      return;
+    }
+
     // Quick view switchers from Home summary page
     const goViewBtn = e.target.closest('[data-go-view]');
     if (goViewBtn) {
