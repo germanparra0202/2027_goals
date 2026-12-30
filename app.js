@@ -324,7 +324,7 @@ function renderHomeView() {
   const weekStats = activeWeek ? computeWeekStats(activeWeek, state) : null;
   const milesTarget = activeWeek && (activeWeek.startIso.startsWith('2026-12') || activeWeek.startIso.startsWith('2027-01')) ? 7 : s.weeklyMilesTarget;
 
-  // Warm-up Dec 29-31 quick cards
+  // Warm-up Dec 30-31 quick cards
   const warmupStripHtml = WARMUP_DATES.map((wIso) => {
     const pd = Temporal.PlainDate.from(wIso);
     const d = getDayLog(state, wIso);
@@ -464,7 +464,7 @@ function renderHomeView() {
         </span>
         <h2 class="home-hero-title">2027 Plan — Executive Summary</h2>
         <p class="home-hero-sub">
-          Nine goals, four quarters, one disciplined rhythm. Done by end of ${esc(currentQ.id === 'WARMUP' ? 'Dec 29–31' : currentQ.id)}: <strong>${esc(currentQ.doneBy)}</strong>.
+          Nine goals, four quarters, one disciplined rhythm. Done by end of ${esc(currentQ.id === 'WARMUP' ? 'Dec 30–31' : currentQ.id)}: <strong>${esc(currentQ.doneBy)}</strong>.
         </p>
         <div class="home-hero-actions">
           <button type="button" class="btn btn-primary" data-open-day="${focusIso}">
@@ -476,9 +476,9 @@ function renderHomeView() {
           <button type="button" class="btn btn-subtle" data-go-view="financials">Live Financials</button>
         </div>
 
-        <div class="warmup-strip-box" aria-label="December 29 to 31 running warm-up">
+        <div class="warmup-strip-box" aria-label="December 30 to 31 running warm-up">
           <div class="warmup-strip-meta">
-            <strong>Dec 29–31 Warm-Up</strong>
+            <strong>Dec 30–31 Warm-Up</strong>
             <span>Running is the only task needed</span>
           </div>
           <div class="warmup-pills-row">${warmupStripHtml}</div>
@@ -635,7 +635,7 @@ function renderMonthView() {
       const iso = cell.iso;
       const isWarmup = isWarmupDate(iso);
 
-      // Keep calendar strictly Dec 29–31, 2026 + all 365 days of 2027
+      // Keep calendar strictly Dec 30–31, 2026 + all 365 days of 2027
       if (!isActivePlanDate(iso)) {
         return `<div class="day-cell is-outside is-non-2027" aria-hidden="true"></div>`;
       }
@@ -953,12 +953,12 @@ function renderYearView() {
     return m.category === ui.activeCategory;
   });
 
-  // Compact 3-day Dec 29–31 Running Warm-Up bar for Year View
+  // Compact 2-day Dec 30–31 Running Warm-Up bar for Year View
   const warmupYearBar = `
-    <section class="panel-card warmup-year-bar" aria-label="December 29 to 31 running warm-up">
+    <section class="panel-card warmup-year-bar" aria-label="December 30 to 31 running warm-up">
       <div class="warmup-year-left">
-        <h3>Dec 29–31, 2026 &middot; Running Warm-Up</h3>
-        <p class="goal-summary">3-day runway into 2027 — running is the only task needed.</p>
+        <h3>Dec 30–31, 2026 &middot; Running Warm-Up</h3>
+        <p class="goal-summary">2-day runway into 2027 — running is the only task needed.</p>
       </div>
       <div class="warmup-pills-row">
         ${WARMUP_DATES.map((wIso) => {
@@ -1629,10 +1629,10 @@ function renderDayDialogContent(iso) {
   document.getElementById('day-dialog-title').textContent = formatFullDate(iso);
   const prevBtn = document.getElementById('day-prev-btn');
   const nextBtn = document.getElementById('day-next-btn');
-  if (prevBtn) prevBtn.disabled = iso <= '2026-12-29';
+  if (prevBtn) prevBtn.disabled = iso <= '2026-12-30';
   if (nextBtn) nextBtn.disabled = iso >= '2027-12-31';
 
-  // Focused Running-Only view for Dec 29–31, 2026
+  // Focused Running-Only view for Dec 30–31, 2026
   if (isWarmupDate(iso)) {
     const ran = Boolean(log.completedItems?.['warmup-run']) || (Number(log.miles) || 0) > 0;
     const body = document.getElementById('day-dialog-body');
@@ -1641,7 +1641,7 @@ function renderDayDialogContent(iso) {
         <div class="due-banner-top">
           <div>
             <p class="due-banner-headline">Running Warm-Up Day</p>
-            <p class="due-banner-sub">Running is the only task needed for Dec 29–31 before your full 2027 plan begins Jan 1.</p>
+            <p class="due-banner-sub">Running is the only task needed for Dec 30–31 before your full 2027 plan begins Jan 1.</p>
           </div>
           <span class="due-count-badge is-clear">${ran ? 'RUN LOGGED ✓' : 'RUN ONLY'}</span>
         </div>
@@ -2563,7 +2563,7 @@ function wireEvents() {
   document.getElementById('day-prev-btn').addEventListener('click', () => {
     if (!ui.openDayIso) return;
     const prev = Temporal.PlainDate.from(ui.openDayIso).subtract({ days: 1 });
-    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2026-12-29')) < 0) return;
+    if (Temporal.PlainDate.compare(prev, Temporal.PlainDate.from('2026-12-30')) < 0) return;
     openDayDialog(prev.toString());
   });
   document.getElementById('day-next-btn').addEventListener('click', () => {
